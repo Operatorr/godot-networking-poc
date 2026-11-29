@@ -23,6 +23,7 @@ import sys
 import admission
 import manifest as manifest_mod
 import search
+import workload_plan
 
 JOURNAL = 'search_journal.ndjson'
 
@@ -236,7 +237,7 @@ def cmd_admit(args):
 
 def publish_selection(session_dir, sha, state, result, resume):
     """Persist the concrete selected trial and its predecessor evidence. Returns the record, journaled exactly once per call."""
-    trial = search.next_trial(state)
+    trial = search.trial_from_dict(result.next_run)
     record = dict(kind='selected', manifest_sha256=sha, selected_at=result.evaluated_at,
                   trial=trial.to_dict(), predecessor_evidence=[
                       dict(run_id=r.trial.run_id, outcome=r.outcome, evidence_ref=r.evidence_ref)
@@ -278,7 +279,7 @@ def cmd_record(args):
     append_journal(args.session_dir, dict(kind='outcome', manifest_sha256=sha, run_id=args.run_id,
                                           outcome=args.outcome, evidence_ref=args.evidence_ref,
                                           recorded_at=admission.parse_utc(args.now).isoformat()))
-    derived = search.derive(state)
+    derived = workload_plan.derive(manifest, state)
     print(json.dumps(dict(status=derived['status'], detail=derived['detail'], candidate=derived['candidate'],
                           counts=derived['counts'], result=derived['result']), indent=2, sort_keys=True))
     return 0

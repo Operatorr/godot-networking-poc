@@ -50,6 +50,7 @@ import session_access
 import session_clock
 import session_export
 import ssh_access
+import workload_plan
 
 ROLES = ('game', 'bot')
 EVIDENCE_FAILURE_SCHEMA = 'omega.do-session.evidence-failure/1'
@@ -60,6 +61,7 @@ RUNNER_SOURCE = pathlib.Path(guest_runner.__file__)
 FINISHED, STOPPED, PARTIAL, CONTROL_LOST, CLEANUP_STARTED, REFUSED = ('search_finished', 'stopped', 'partial_search', 'control_lost', 'cleanup_started', 'refused')
 NOT_LAUNCHED = 'not_launched'
 SOURCE_CHANGED = 'source_changed'
+AWAITING_SMOKE_RESUME = 'awaiting_lifecycle_resume'
 TERMINAL_FACT_UNACKNOWLEDGED = 'terminal_fact_unacknowledged'
 STOP_RECORD_UNVERIFIED = 'stop_record_unverified'
 DIRECTORY_NOT_DURABLE = 'directory_not_durable'
@@ -266,6 +268,8 @@ class RunExecutor:
         self.require_counters = require_counters
         self.window_prover = window_prover  # None only in fixtures whose fake guests write no recorder files
         self.session_id = manifest['session']['id']
+        self.lifecycle_smoke = manifest['session']['kind'] == workload_plan.LIFECYCLE_SMOKE
+        self.lifecycle_resumed = False
         self.timing = {name: manifest['timing_basis'][name]['seconds'] for name in ('process_reset_s', 'recorder_finalization_s', 'per_trial_export_s')}
         self.evidence = provisioner.Evidence(self.session_dir / 'execution', wall)
         self.runner_sha256 = sha256_path(RUNNER_SOURCE)
@@ -676,9 +680,9 @@ class RunExecutor:
 
     def _publish_selection(self, state, result):
         selected, _ = self._journal_kinds()
-        if search.next_trial(state).run_id in selected:
+        if result.next_run['run_id'] in selected:
             return      # selected by a controller that crashed before dispatching it: still untouched
-        do_session.publish_selection(self.session_dir, self.sha, state, result, False)
+        do_session.publish_selection(self.session_dir, self.sha, state, result, self.lifecycle_resumed)
 
     def _run_dir(self, run_id):
         return self.session_dir / 'runs' / run_id
@@ -751,7 +755,7 @@ class RunExecutor:
         A stale controller does neither, and nor does code other than the frozen revision: it changes nothing, and C still arrives.
         """
         result = self.execute()
-        if result.status == CONTROL_LOST or result.code == SOURCE_CHANGED:
+        if result.status in (CONTROL_LOST, AWAITING_SMOKE_RESUME) or result.code == SOURCE_CHANGED:
             return result
         self.wrap_up(result)
         return result
@@ -771,9 +775,13 @@ class RunExecutor:
                 result = self._admit(state)
                 if result.decision == admission.NO_REMAINING_WORK:
                     label = result.search['status']
-                    return BatchResult(FINISHED if label in SEARCH_ENDINGS else STOPPED, search_status=label, detail=result.search['detail'], runs=self.outcomes)
+                    finished = label in SEARCH_ENDINGS or label == workload_plan.SMOKE_COMPLETE
+                    return BatchResult(FINISHED if finished else STOPPED, search_status=label, detail=result.search['detail'], runs=self.outcomes)
                 if not result.admitted:
                     return self._refused_admission(result)
+                if self.lifecycle_smoke and result.next_run['ordinal'] == 2 and not self.lifecycle_resumed:
+                    self._note('lifecycle_checkpoint', next_run_id=result.next_run['run_id'])
+                    return BatchResult(AWAITING_SMOKE_RESUME, detail='the second lifecycle run requires explicit resume', runs=self.outcomes)
                 self._one_run(state, result)
         except ControlLost as lost:
             self._note('control_lost', code=lost.code, detail=lost.detail)
@@ -838,7 +846,7 @@ class RunExecutor:
 
     def _one_run(self, state, result):
         self._require_no_open_stop()
-        trial = search.next_trial(state)
+        trial = search.trial_from_dict(result.next_run)
         self._require_durable_run_dir(trial.run_id)
         self._publish_selection(state, result)
         self.failpoint('after_selection')
@@ -2055,6 +2063,7 @@ class RunExecutor:
         try:
             self._resume_checks(control, checks)
             self.client.mutate('record_resume', session_id=self.session_id, fencing_token=self.token, operator_request_ref=operator_request_ref, checks=checks)
+            self.lifecycle_resumed = self.lifecycle_smoke
             history.update(decision='resumed')
             return dict(resumed=True, checks=checks, next_run_id=checks['next_run_id'])
         except ResumeRefused as refused:
@@ -2125,7 +2134,7 @@ class RunExecutor:
             raise ResumeRefused('no_eligible_untouched_work', first.search['status'] + ': ' + first.search['detail'])
         if not first.admitted:
             raise ResumeRefused('headroom_exhausted', '; '.join(first.reasons))
-        trial = search.next_trial(state)
+        trial = search.trial_from_dict(first.next_run)
         checks['next_run_id'] = trial.run_id
         problems = self.readiness_problems(self.report)
         if problems:
@@ -2200,14 +2209,16 @@ class RunExecutor:
         for key in list(self.stops_unheard):
             if not self._send_stop(key):     # its file stays for the next controller, and the cleanup below still goes ahead
                 self._wrap_up_problem(result, 'run %s: the registry has not acknowledged the stop fact %s' % key)
-        self._retain_capacity_report()
+        if not self.lifecycle_smoke:
+            self._retain_capacity_report()
         try:
             self.client.mutate('record_measurement', session_id=self.session_id, fencing_token=self.token, outcome=label, ref='execution/journal.ndjson')
         except registry_client.RegistryRejected as rejection:
             self._note('wrap_up_rejected', code=rejection.code, detail=str(rejection.message))
         except registry_client.RegistryUnavailable as error:
             self._note('wrap_up_unacknowledged', detail=cleanup_provider.redact(error))
-        evidence_status, inventory_ref = self._export_session(result, evidence_status, inventory_ref)
+        if not self.lifecycle_smoke:
+            evidence_status, inventory_ref = self._export_session(result, evidence_status, inventory_ref)
         try:
             self.client.mutate('record_evidence', session_id=self.session_id, fencing_token=self.token, status=evidence_status, ref=inventory_ref or 'no session export was written')
         except registry_client.RegistryRejected as rejection:

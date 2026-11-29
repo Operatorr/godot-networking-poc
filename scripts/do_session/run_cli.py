@@ -92,7 +92,7 @@ def cmd_execute(args, environment):
     _, _, build = _executor_factory(args, environment)
     result = build(args.fencing_token).run_batch()
     _print(dataclasses.asdict(result))
-    return 0 if result.status == run_executor.FINISHED and result.wrap_up_error is None else 2
+    return 0 if result.status in (run_executor.FINISHED, run_executor.AWAITING_SMOKE_RESUME) and result.wrap_up_error is None else 2
 
 
 def cmd_resume(args, environment):

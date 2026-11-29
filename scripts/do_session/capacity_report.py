@@ -173,6 +173,8 @@ def build(session_dir):
     """One document for one session. Every trial stays in it, whatever happened to it, with hashes of the files its row came from."""
     session_dir = pathlib.Path(session_dir)
     manifest, sha, journal, _ = do_session.load_session(session_dir)
+    if manifest['session']['kind'] == 'lifecycle_smoke':
+        raise ValueError('lifecycle smoke evidence cannot establish a capacity claim')
     state = _state(session_dir, manifest, sha, journal)
     derived, journal_claim = search.derive(state), search.capacity_claim(state)
     trials = []

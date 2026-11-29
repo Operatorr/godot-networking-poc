@@ -106,9 +106,8 @@ the local I/O fault. It re-admits against the current clock/health/limits and re
 exact original manifest/trial/predecessor selection, preserving its bytes and selection timestamp.
 Conflicting or corrupt selections are refused. A journaled pending trial is never selected again.
 
-`calibration` and `lifecycle_smoke` manifests may capture declared timing bounds, but this capacity
-planner rejects their `admit`, `next-run` and `paths` requests. Their separately bounded workload
-plans and execution gates belong to later slices; these kinds cannot implicitly start the ladder.
+`calibration` manifests may capture declared timing bounds and cannot dispatch a workload.
+`lifecycle_smoke` uses its own fixed workload plan. `paths` remains a capacity-search command.
 
 The planner does not create Droplets, firewalls or runs (slices 3–4), does not score evidence
 (slices 5–6) and does not export or publish (`session_export`). With a registry, `run_executor` derives the search from the registry and
@@ -409,9 +408,8 @@ deletes what the session owns, and if the request cannot be delivered, C still a
   capacity sessions enforce the frozen hash, so a build that does not reproduce stops them.
 - **One firewall for both roles,** as the frozen intents define. UDP 8081 therefore also applies to the bot host, where
   nothing listens. Metrics has no rule, and the server binds it to loopback, which the smoke verifies.
-- **Admission.** Capacity sessions pass the full planner admission. Calibration and lifecycle smoke have no search yet,
-  so they must fit setup, collection, recovery and teardown inside the cap, plus the cost and transfer limits. Their
-  workload plans belong to their own gates.
+- **Admission.** Capacity and lifecycle smoke must fit their full workload plans. Calibration must fit setup,
+  collection, recovery and teardown inside the cap. All three must fit the cost and transfer limits.
 - **After `mark_ready`.** This slice leaves a verified pair with no workload process running. It renews its lease only
   while running. `run_cli.py execute` continues under the token it printed; if that lease lapses, only `resume` gets back in.
 
@@ -474,9 +472,14 @@ admit legal remaining paths -> publish selection -> preflight both hosts      a 
   -> classification.json -> record_run_outcome -> planner journal mirror
 ```
 
-- **The registry decides what comes next.** For a capacity session `dispatch_run` takes only the single legal next trial, replayed from its own `runs` table, with an
-  estimate covering the whole trial. Nothing else can be dispatched, and the search cannot advance past a run with no outcome. Calibration and lifecycle smoke are refused
-  with `no_workload_plan`; their plans belong to their own gates. An outcome that advances the search needs the run in phase `sealed`. `typed_runs=False` exists only for slice 2's
+- **The registry decides what comes next.** For a capacity session `dispatch_run` accepts only the legal next trial replayed
+  from its own `runs` table. Calibration has no workload dispatch. A lifecycle-smoke session needs the frozen
+  `workload_plan.SMOKE_PLAN`: two 60-second windows with four bots each, one per generator thread. The first must pass
+  with sealed evidence. `run_cli.py execute` then returns `awaiting_lifecycle_resume`. A fresh controller must revalidate
+  the pair and record an explicit resume before the registry grants the second run. A failed or interrupted first
+  run ends the plan. The estimates reserve both windows and the interruption and revalidation checkpoint.
+  Smoke retains private run evidence. It cannot create a capacity export.
+  An outcome that advances either plan needs the run in phase `sealed`. `typed_runs=False` exists only for slice 2's
   lifecycle fixtures, and `registry_cli.py` cannot set it.
 - **Fencing reaches the host.** Every guest operation that starts or stops a process carries the token: `guest_runner`'s `start`, `stop` and `seal`, and `guest_agent`'s `fetch_source`, `build`,
   `install_release`, `sampler`, `smoke_game_start`, `smoke_bot` and `smoke_game_stop`. All of them check, under one lock, one fence file that only rises. A new controller raises it first, so a

@@ -772,6 +772,8 @@ def export_session(session_dir, client=None, runs=None, token=ANY_TOKEN, never_c
         problems.append('the manifest does not hold up: ' + cleanup_provider.redact(error))
     if manifest is None:
         return _manifest_gone(session_dir, problems, runs, failpoint)
+    if manifest['session']['kind'] == 'lifecycle_smoke':
+        return Exported('partial', problems=['lifecycle smoke uses its private run evidence, not the capacity export'])
     session_id = manifest['session']['id']
     snapshot = registry_snapshot(client, session_id)
     status = snapshot.get('status') if isinstance(snapshot.get('status'), dict) else None
