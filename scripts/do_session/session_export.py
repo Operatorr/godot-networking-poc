@@ -26,6 +26,7 @@ Pure over retained files, except that ``export`` asks a registry for its status 
 """
 import argparse
 import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -87,16 +88,17 @@ def _partial_attempts(path):
     """A file's retained attempts: the current ``.partial`` and each earlier one set aside. A later transfer never overwrites an earlier one."""
     try:
         return sorted(item for item in path.parent.iterdir() if item.name == path.name + PARTIAL_MARK or item.name.startswith(path.name + PARTIAL_MARK + '.'))
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return []
 
 
 def file_status(path, digest):
     """A retained ``.partial`` is never promoted, so with only that a file is not verified. Bad bytes say corrupt, and no bytes say missing."""
     try:
-        if path.exists():
+        try:
             return 'verified' if sha256_path(path) == digest else 'corrupt'
-        return 'corrupt' if any(sha256_path(item) != digest for item in _partial_attempts(path)) else 'missing'
+        except FileNotFoundError:
+            return 'corrupt' if any(sha256_path(item) != digest for item in _partial_attempts(path)) else 'missing'
     except OSError:
         return 'unreadable'
 
@@ -130,13 +132,15 @@ def role_inventory(run_dir, run_id, role, session_id=None, manifest_sha256=None,
     base = dict(run_id=run_id, role=role, required_absent=[], partial_retained=partial, problems=[])
     seal_path = target / guest_runner.SEAL
     try:
-        if not seal_path.exists():
+        try:
+            data = seal_path.read_bytes()
+        except FileNotFoundError:
             # A seal that failed its hash on the way back is kept apart, and a sealed role with corrupt bytes on record is not merely absent.
             damaged = any((run_dir / capacity_scorer.CORRUPT_EVIDENCE_DIR / role).glob(guest_runner.SEAL + '.*'))
             word = 'corrupt' if damaged else 'missing'
             return dict(base, status=word, files=[dict(path=guest_runner.SEAL, status=word)], required_absent=required)
-        seal = json.loads(seal_path.read_text())
-        digest = sha256_path(seal_path)
+        seal = json.loads(data.decode('utf-8'))
+        digest = hashlib.sha256(data).hexdigest()
     except READ_FAILURES as error:
         return dict(base, status='corrupt', files=[dict(path=guest_runner.SEAL, status='unreadable', reason=type(error).__name__)], required_absent=required)
     listed = capacity_scorer.seal_inventory(seal, run_id, role)
@@ -245,9 +249,12 @@ def _file_kind(relative):
 def _exists(path):
     """Whether a name is there. A disk that will not say keeps it from reading as gone: only a real absence is one."""
     try:
-        return pathlib.Path(path).exists()
+        pathlib.Path(path).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
     except OSError:
-        return True
+        pass
+    return True
 
 
 def _execution_records(run_dir):
@@ -772,7 +779,7 @@ def export_session(session_dir, client=None, runs=None, token=ANY_TOKEN, never_c
         problems.append('the manifest does not hold up: ' + cleanup_provider.redact(error))
     if manifest is None:
         return _manifest_gone(session_dir, problems, runs, failpoint)
-    if manifest['session']['kind'] == 'lifecycle_smoke':
+    if manifest['session'].get('kind') == 'lifecycle_smoke':
         return Exported('partial', problems=['lifecycle smoke uses its private run evidence, not the capacity export'])
     session_id = manifest['session']['id']
     snapshot = registry_snapshot(client, session_id)

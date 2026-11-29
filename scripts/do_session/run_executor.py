@@ -268,7 +268,7 @@ class RunExecutor:
         self.require_counters = require_counters
         self.window_prover = window_prover  # None only in fixtures whose fake guests write no recorder files
         self.session_id = manifest['session']['id']
-        self.lifecycle_smoke = manifest['session']['kind'] == workload_plan.LIFECYCLE_SMOKE
+        self.lifecycle_smoke = manifest['session'].get('kind') == workload_plan.LIFECYCLE_SMOKE
         self.lifecycle_resumed = False
         self.timing = {name: manifest['timing_basis'][name]['seconds'] for name in ('process_reset_s', 'recorder_finalization_s', 'per_trial_export_s')}
         self.evidence = provisioner.Evidence(self.session_dir / 'execution', wall)
