@@ -10,18 +10,34 @@ Control code for the disposable DigitalOcean capacity sessions planned in
   append-only. A rejected freeze or admission therefore creates no provider resource by construction.
 - **Slice 2, the registry and watchdog:** see [below](#session-registry-fencing-and-cleanup-watchdog-slice-2).
 - **Slice 3, provisioning, access and cold bootstrap:** see [below](#provider-adapter-access-and-cold-bootstrap-slice-3).
-  It has only ever run against offline fakes. No live account has exercised this code.
-- **Slice 4, fresh-process runs and explicit resume:** see [below](#fresh-process-runs-and-explicit-resume-slice-4). It has run against a fake
-  remote and as real processes on one machine, never over SSH or on a Droplet.
-- **Slice 5, the two-host window and recorders:** see [below](#two-host-measurement-window-and-recorders-slice-5). The real binaries and recorders have run on loopback on one
-  macOS machine, including real 60 s and 300 s windows, never on a Droplet or on Linux. It proves or refuses a window and scores nothing.
-- **Slice 6, the strict scorer and search outcomes:** see [below](#strict-scoring-and-search-outcomes-slice-6). It has scored mocked recorder files and short real loopback runs. **No run can pass on this path outside Linux,**
-  because it needs per-socket kernel counters, and no real pass has ever been scored. It makes no capacity claim.
+- **Slice 4, fresh-process runs and explicit resume:** see [below](#fresh-process-runs-and-explicit-resume-slice-4).
+- **Slice 5, the two-host window and recorders:** see [below](#two-host-measurement-window-and-recorders-slice-5). It proves or refuses a window and scores nothing.
+- **Slice 6, the strict scorer and search outcomes:** see [below](#strict-scoring-and-search-outcomes-slice-6). **No run can pass on this path outside Linux,**
+  because it needs per-socket kernel counters.
 
 Terminology follows `docs/CONTEXT.md` and issues #59/#60: a *test session* owns one game/bot
 Droplet pair with one fixed hardware condition; its *test batch* is the frozen search; a *test
 run* is one fresh workload execution. These are infrastructure terms, not the gameplay Instance.
-- **Slice 7, the evidence export and reports:** see [below](#checksum-verified-evidence-export-and-reports-slice-7). Only fakes and one-machine real processes have exercised it. Nothing has been published, and no real session exists.
+- **Slice 7, the evidence export and reports:** see [below](#checksum-verified-evidence-export-and-reports-slice-7). Gate C published its first real generations, as listed below.
+
+## How this has been tested
+
+Until 2026-11-28 slices 3–7 had run only against offline fakes and as real processes on one macOS machine.
+On 2026-11-29 three separately authorized gates ran them live on DigitalOcean, each at a reviewed controller revision earlier than this one.
+Each pair was in Singapore, and authenticated reads verified every owned resource absent afterward:
+
+- [Gate A, issue #73](https://github.com/Operatorr/godot-networking-poc/issues/73): one pair, cold bootstrap, readiness and a small export
+  ([calibration report](../../docs/netcode/perf-notes/digitalocean-capacity/calibrations/do-cold-calibration-a-20261129/summary.md)). No scored workload.
+- [Gate B, issue #74](https://github.com/Operatorr/godot-networking-poc/issues/74#issuecomment-7250915929): one pair, two four-bot 60 s windows scored
+  `PASS` on Linux over SSH, the checkpoint, an explicit resume under a new fence, and watchdog cleanup. Its evidence was checked by hand
+  and stays private.
+- [Gate C, issue #75](https://github.com/Operatorr/godot-networking-poc/issues/75#issuecomment-7252059278): two pairs and 16 scored trials, with complete
+  evidence and no confirmed capacity. Their generations are published under
+  [`sessions/`](../../docs/netcode/perf-notes/digitalocean-capacity/sessions/).
+
+The later review fixes in this revision ran offline only: the smoke checkpoint reserve and its single resume, the private smoke
+evidence verifier, report format 2 and `rerender`. Every "What only a live run can show" list below is what was put to those gates.
+The gate records say what was observed, and an item they do not address is still unverified.
 
 ## Modules
 
@@ -297,7 +313,7 @@ cleanup. Check the account by unique tag before disposing.
 ## Provider adapter, access and cold bootstrap (slice 3)
 
 Turns an admitted manifest into a verified ready game/bot pair, or into ownership-safe cleanup with explicit incident
-state. All of it has been verified only against offline fakes. No provider mutation has ever been sent.
+state. It was verified against offline fakes, then live in Gates A–C on 2026-11-29 (see [How this has been tested](#how-this-has-been-tested)).
 
 | File | Owns |
 | --- | --- |
@@ -409,7 +425,9 @@ deletes what the session owns, and if the request cannot be delivered, C still a
 - **One firewall for both roles,** as the frozen intents define. UDP 8081 therefore also applies to the bot host, where
   nothing listens. Metrics has no rule, and the server binds it to loopback, which the smoke verifies.
 - **Admission.** Capacity and lifecycle smoke must fit their full workload plans. Calibration must fit setup,
-  collection, recovery and teardown inside the cap. All three must fit the cost and transfer limits.
+  collection, recovery and teardown inside the cap. All three must fit the cost and transfer limits. A lifecycle smoke
+  reserves its 300 s checkpoint only while it is still ahead. Once the resume is being admitted or has been recorded,
+  elapsed time already holds the checkpoint, so it is not charged again. Every other reserve stays.
 - **After `mark_ready`.** This slice leaves a verified pair with no workload process running. It renews its lease only
   while running. `run_cli.py execute` continues under the token it printed; if that lease lapses, only `resume` gets back in.
 
@@ -477,8 +495,14 @@ admit legal remaining paths -> publish selection -> preflight both hosts      a 
   `workload_plan.SMOKE_PLAN`: two 60-second windows with four bots each, one per generator thread. The first must pass
   with sealed evidence. `run_cli.py execute` then returns `awaiting_lifecycle_resume`. A fresh controller must revalidate
   the pair and record an explicit resume before the registry grants the second run. A failed or interrupted first
-  run ends the plan. The estimates reserve both windows and the interruption and revalidation checkpoint.
-  Smoke retains private run evidence. It cannot create a capacity export.
+  run ends the plan. The first window's `PASS` qualifies only if the controller that ran it committed it before
+  anything interrupted it. A takeover or cleanup marks a still-dispatched run interrupted, and that mark outlives
+  any verdict a later controller reaches from what was left. Such a verdict and its evidence are kept, but they
+  cannot open the second window (`lifecycle_checkpoint_missing`). The registry allows one resume. A lost
+  acknowledgment replays it under its per-fence request id, and any other resume is `lifecycle_resume_consumed`,
+  even after the resuming controller is lost. The estimates reserve both windows and, until it is behind, the
+  interruption and revalidation checkpoint. Smoke retains private run evidence. It cannot create a capacity export
+  or capacity report.
   An outcome that advances either plan needs the run in phase `sealed`. `typed_runs=False` exists only for slice 2's
   lifecycle fixtures, and `registry_cli.py` cannot set it.
 - **Fencing reaches the host.** Every guest operation that starts or stops a process carries the token: `guest_runner`'s `start`, `stop` and `seal`, and `guest_agent`'s `fetch_source`, `build`,
@@ -580,6 +604,15 @@ the return. Corrupt bytes found during a return are a demonstrated failure, and 
 8. Both hosts reset, as between runs, then admission once more, because revalidation took time.
 9. `record_resume`, which refuses unless every check is true and names the exact next run.
 
+A lifecycle smoke also needs the qualifying first verdict before admission (step 6), and gets one resume. The request
+id is `resume:<session>:<token>`. One reply that never came is replayed once more under it. If that is lost too,
+the answer is `resume_unacknowledged`: uncertain, so nothing is concluded. If this controller holds the fence and the
+refusal is definitive, `resume` collects the smoke and requests cleanup at once rather than leaving it paused until C.
+Definitive refusals are `lifecycle_checkpoint_missing`, `lifecycle_resume_consumed`, `no_eligible_untouched_work`,
+`no_untouched_work`, `terminal_failure`, and `headroom_exhausted` when time alone is short. An uncertain, stale or
+possibly passing refusal still leaves it paused, and the watchdog still deletes by C. A capacity session is never
+concluded this way.
+
 `run_cli.py execute` makes check 3 as well, before touching any guest. The wrong checkout changes nothing and requests no cleanup: C still arrives, and the right checkout can run or `collect`.
 
 `run_cli.py collect --reason WHY` is the other exit. It stops and seals whatever is left and requests cleanup, from any checkout: only a new decision needs the frozen revision. Its wrap-up writes the session export, and a session reads `clean` only with complete evidence and verified absence. C arrives regardless.
@@ -590,6 +623,18 @@ A seal names what should have arrived, and does not prove it did. At the end of 
 as `verified`, `missing`, `corrupt` or `unreadable`. A role whose start was refused before any directory existed is `never_created`, and is not waited for. Anything unverified gets one bounded recovery
 episode before the delete. The registry's evidence status then comes from [the session export](#checksum-verified-evidence-export-and-reports-slice-7): `complete`, `partial`, `missing` or `corrupt`. A retained `.partial` is never promoted, and an existing file with other
 bytes is never overwritten. Recovering the bytes does not undo a failure already recorded.
+
+A lifecycle smoke writes no export. `session_export.smoke_evidence` decides instead. It is read-only and keeps its verdict create-only
+as `execution/smoke-evidence-token<N>-<i>.json`. It says `complete` only when both frozen windows were dispatched, and when, for each one:
+
+- both roles are sealed, and every file their seal, plan and frozen schema require is verified;
+- the controller's inputs and seal receipts hold up, as in the export;
+- `execution.json` is present, plus `window-proof.json` and `score.json` wherever the frozen schema has the controller keep them;
+- the committed decision is still in the file its evidence reference names.
+
+The session's own records must be present, and every path under it must be readable. Anything else says what it
+is. A smoke that stopped after one window is `partial`, however whole that window is. Run over the Gate B session
+directory, read-only, it reports `complete`, matching the hand check recorded on #74.
 
 No local failure stands between a finished batch and its cleanup request. A full disk or a permission error while collecting is kept on `wrap_up_error`, journaled and printed, the CLI exits 2, and the request still
 goes out. A controller that has lost its token cannot request cleanup, because the registry refuses it. The watchdog still deletes by C.
@@ -608,7 +653,7 @@ Slice 3's generator records `RETAINED_AGENT_SHA256` as the uploaded agent's hash
 
 ### What only a live run can show
 
-These are stated so Gates A and B check them instead of assuming them. Each failure direction is safe: the batch stops, or the session stays open and visible.
+These were stated so Gates A and B would check them instead of assuming them. Both have since run (see [How this has been tested](#how-this-has-been-tested)), and this list is left as written. Each failure direction is safe: the batch stops, or the session stays open and visible.
 
 - **Linux and systemd.** `/proc` start ticks and socket rows ran against text fixtures only. `systemd-run`, `InvocationID`, `RuntimeMaxSec`, `KillMode` and `OOMPolicy` ran through shims that start the real supervisor. `sudo -n
   systemd-run --uid` from an SSH session, cgroup kill and `--collect` behaviour are unverified. Python 3.12 is unverified: everything ran on macOS with Python 3.9.
@@ -714,7 +759,7 @@ The result is an interval around each boundary, and the server must prove N acro
 
 - **The readiness bound ends with authentication.** It bounds how long all N may take to authenticate, by each authentication's own timestamp; exactly on the bound is on time. The coordinator listens 500 ms past it, because a shard surfaces an authentication on its next poll, then gives up. Warmup, lead, hold, guard and drain all come after it and may run past it, watched for lost bots and shards the whole time. The accepted default of `max(60 s, ramp + 30 s)` is unchanged.
 - **Event times are this process's clock at the event.** An enqueue, a failed send, an RTT reading, a connect, an authentication and a disconnect each read the swarm's monotonic clock when they happen. A poll's own reading picks the due grid slot and nothing else. An enqueue is `Peer::send` returning, so it is the accepted "enqueue/send" and not the moment a datagram left the socket.
-- **Never on Linux, a Droplet, a public route or systemd.** `/proc` parsing has only fixture coverage, so inode joins, kernel start ticks and drop counters on a real kernel are Gate A's first job.
+- **Offline, never on Linux, a Droplet, a public route or systemd.** In this suite `/proc` parsing has only fixture coverage. Gates B and C have since run the recorders on Linux Droplets over the public route ([How this has been tested](#how-this-has-been-tested)), and their records say what that showed.
 - **macOS has no per-socket drop counter.** Its collector reports `counter_source: unavailable_on_platform`. A proof with counters required is `inconclusive` there, so real local runs pass `require_counters=False`, say so in `socket_counters_required`, and report the total as unknown, not zero. The executor requires counters by default.
 - **Limits are declared, not calibrated.** 500 ms, 100 ms, 200 ppm and 2 s come from the contract's frames and margins. A real generator may need different values, and changing them means a new schema hash. Whether SSH brackets stay inside 2 s on a real pair is unmeasured.
 - **One poll gap is not one lost frame.** A shard that recovers quickly can stay above 99%; the proof still refuses a gap over 500 ms, on purpose, because it would hide RTT and acknowledgment evidence.
@@ -871,7 +916,7 @@ python3 capacity_report.py --session-dir loadtest-runs/digitalocean/<session_id>
 
 ### Limits
 
-- **No real pass exists.** macOS has no per-socket counters, so a real local run is refused at step 1. Linux `/proc` counters, independent-host clocks, public routes and generator headroom remain unverified, and the fixtures' mocked sampler rows stand in for all of them.
+- **Real passes exist only from the live gates.** macOS has no per-socket counters, so a real local run is refused at step 1. Before 2026-11-29 Linux `/proc` counters, independent-host clocks, public routes and generator headroom were unverified, and the fixtures' mocked sampler rows stood in for all of them. Gates B and C then scored real windows, passes among them, on Linux Droplets over the public route ([How this has been tested](#how-this-has-been-tested)). Their records say what that showed. The offline suite still runs on mocked rows.
 - **Process-attributed OOM evidence has run against no kernel.** The producer and consumer are real and their seam is tested: the real supervisor with real SIGKILLed children, over directories standing where cgroupfs would be and refusing what it refuses, then the real scorer. Every real file format, `memory.events.local` in a real global OOM, `Delegate=memory` under `systemd-run --uid` on the pinned image, the move of the supervisor and the `+memory` write, a transient unit's trim of its subtree, `OOMPolicy=continue` and the real Droplet's cgroup v2 mount are unverified, and only an operational check on a real host can say otherwise. They rest on reading the kernel's `oom_kill.c`, `memcontrol.c` and `cgroup-v2.rst` and systemd's `CGROUP_DELEGATION.md`, `systemd.resource-control` and `cg_trim`. Tests that read real cgroup files run only on a Linux host on cgroup v2. Where any of it does not hold, the file says unavailable or the proof fails, and a SIGKILL stays inconclusive and stops the batch. What the count proves is that the kernel's OOM killer chose this process during this life. It cannot exclude an independent SIGKILL landing at the same moment, and nothing records that it was the cause of the exit rather than a race with one; there is no such case in the unit, because nothing but the supervisor signals the game. Membership is sampled at each read, and the game's leaf is writable by the unit's uid, so a process of that uid deliberately migrated into it between reads would not be seen: nothing here does, and the game and the sampler spawn nothing. A kill by `systemd-oomd` or anyone else is not in this count, and stays unexplained. Only the game's kill decides anything: a swarm's or a sampler's stays what it was.
 - **A retained file's digest and bindings catch wrong, stale, cut or edited files. They do not stop someone deliberately rewriting a session directory and recomputing the digest.** Nothing here claims to.
 - **A report can only check policy against its own checkout.** The manifest pins the controller revision and not a policy hash, so a report regenerated from another revision with a different policy withholds its claim rather than vouch for it.
@@ -885,7 +930,7 @@ python3 capacity_report.py --session-dir loadtest-runs/digitalocean/<session_id>
 
 Issue [#70](https://github.com/Operatorr/godot-networking-poc/issues/70), under the [amendment in #63](https://github.com/Operatorr/godot-networking-poc/issues/63#issuecomment-6541716482). `session_export.py` turns finalized role artifacts and journals into an immutable, hash-verified inventory and reports, in the real controller's wrap-up and from the command line. `session_report.py` is the pure report, and `evidence_publication.py` is the only way text leaves the laptop.
 
-It has only run over a fake account and fake guests, and over real processes on one macOS machine (with one real 60 s window at an earlier revision of this slice). Nothing has been published. No real session exists and no real run can pass on this platform, so **no capacity observation exists here**.
+Until 2026-11-28 it had run only over a fake account, fake guests and real processes on one macOS machine. On 2026-11-29 Gate C ([#75](https://github.com/Operatorr/godot-networking-poc/issues/75#issuecomment-7252059278)) exported two real sessions. Their `gen-0002` text was published under `docs/netcode/perf-notes/digitalocean-capacity/sessions/`, and neither confirmed a capacity. Report format 2, `rerender` and their `gen-0003` corrections are later and offline only: they re-render that same retained evidence.
 
 ### What the session directory holds
 
@@ -930,13 +975,15 @@ No failure here holds up cleanup. Nothing in this module deletes or extends anyt
 
 ### What the reports say
 
-Every trial stays in, with its gates and individual outcome. Each diagnostic names its interval and `None` means unknown, never zero: requested and achieved population, game CPU (100% is one core), per-thread generator CPU, host utilization and steal, memory, swap and OOM counts, Tick p95, max, over-budget range, cadence and lag, Snapshot-build time, reliable and unreliable event sends and average recipients, ENet RTT and the labelled smoothed loss estimate (its per-second equal-bot mean peak, its window mean and its single-peer peak, with which bot and when, in every report), identified socket drops and, separately, host kernel receive errors.
+Every trial stays in, with its gates and individual outcome. In report format 2, each run also carries `achieved_population`, separate from the target and from the offered-load verdict. It is set only when the window proof is complete for this run and target: every Tick across the whole uncertain interval held exactly the target, and every bot authenticated before it. Anything less reads `unknown` with its reason, such as `window_proof_not_complete` or `evidence_not_verified`, and is never a guess. Both `summary.json` and `summary.md` carry it. Each diagnostic names its interval and `None` means unknown, never zero: requested and achieved population, game CPU (100% is one core), per-thread generator CPU, host utilization and steal, memory, swap and OOM counts, Tick p95, max, over-budget range, cadence and lag, Snapshot-build time, reliable and unreliable event sends and average recipients, ENet RTT and the labelled smoothed loss estimate (its per-second equal-bot mean peak, its window mean and its single-peer peak, with which bot and when, in every report), identified socket drops and, separately, host kernel receive errors.
 
 Traffic has two columns that are never mixed: the scored window and each run's collector span. Bytes are bytes and a bit rate is named as one. Loopback does not count as transfer.
 
 Money has four lines that are never added together: the game tier's nominal monthly price with players per monthly game-host dollar (only for a confirmed claim, and labelled a lower bound at the search cap); a both-host estimate over the lifetime from `t0` to verified absence; what admission reserved; and any invoice recorded later with `record-invoice`. The management host is disclosed beside them and is in none of them. Measured outbound stops at the last collector read, so it is a lower bound.
 
-The report is pure over files and has no clock. `reproduce` rebuilds every report of a generation from its retained inputs and compares bytes, from any directory. `verify` holds every recorded hash to the disk, and lets an append-only journal grow only if it still begins with what it held.
+The report is pure over files and has no clock. `reproduce` rebuilds every report of a generation from its retained inputs and compares bytes, from any directory, in the report format that generation was written in. So format-1 generations, every one before format 2, still reproduce.
+
+`rerender --from-generation G` corrects an older generation's text without touching it. It writes a new generation that holds G's inventory, `SHA256SUMS` and inputs byte for byte. Beside them go a `lineage.json` naming G and the hashes of G's published text, and reports in the current format, whose `summary.json` names G under `correction_of`. Its published `SHA256SUMS` is G's own, because its journal lines name G's journal copies. Nothing is measured, collected or asked again, and no raw file is written. It refuses, writing nothing, unless G still verifies against the disk, still reproduces in its own format, is in an older format and passed the guard. `verify` holds every recorded hash to the disk, and lets an append-only journal grow only if it still begins with what it held.
 
 ### Publication
 
@@ -964,6 +1011,7 @@ The historical CAX11 gate and every historical report are untouched, and every r
 python3 session_export.py export    --session-dir D --registry-command 'ssh mgmt omega-do-registry rpc'
 python3 session_export.py verify    --session-dir D [--generation gen-0002]
 python3 session_export.py reproduce --session-dir D [--generation gen-0002]
+python3 session_export.py rerender  --session-dir D --from-generation gen-0002     # the same evidence in the current report format, as a new generation
 python3 session_export.py prepare-publication --session-dir D --now 2026-11-05T00:00:00+00:00   # writes the canonical docs directory only. Local placement, not publication
 python3 session_export.py record-publication --session-dir D --generation gen-0002 --reference https://github.com/OWNER/REPO/tree/COMMIT/docs/netcode/perf-notes/digitalocean-capacity/sessions/SESSION/gen-0002 --summary-sha256 S --operator NAME --now T   # after a commit and push the operator made
 python3 session_export.py record-journal --session-dir D --generation gen-0002 --url https://marrowtech.app/... --summary-sha256 S --now T
@@ -978,7 +1026,7 @@ Exit codes: 0 complete or done, 2 incomplete, different or refused, 1 unreadable
 
 ### Limits
 
-- **Nothing has been published, and no real session exists.** The repository destination has run against temporary directories only, and the Journal seam against fakes. #72 is where the real path gets proven with a nonsecret fixture.
+- **Publication stays the operator's.** `prepare-publication` only places text in the working tree, and the Journal seam posts nowhere. Gate C's text was committed, pushed and mirrored by the operator, who recorded it with `record-publication` and `record-journal` ([#75](https://github.com/Operatorr/godot-networking-poc/issues/75#issuecomment-7252285930)).
 - **Real SSH transfer, a real provider's lifetime and bills, Linux counters and independent hosts remain unverified.** Interface and memory figures in the retained evidence are fixture arithmetic, since macOS writes neither. The real run here only proves the recorders leave every required file and that Tick, Snapshot and event diagnostics read from their real output.
 - **A game that crashes leaves `partial` evidence by design.** It leaves no `final.json`, so a whole, honest failure from a crashed server does not read as complete. The classification still says what it was.
 - **The first failure's time is the registry's.** A report that arrives late starts the episode late, by exactly that delay, and C still ends it.

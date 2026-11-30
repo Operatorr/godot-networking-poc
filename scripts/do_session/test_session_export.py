@@ -920,8 +920,9 @@ class Redaction(unittest.TestCase):
         summary = sim.document('gen-0001', 'published/summary.json')
         run = summary['runs'][0]
         allowed = {'run_id', 'ordinal', 'phase', 'target', 'repetition', 'hold_s', 'outcome', 'classification', 'offered_load', 'gates', 'verified', 'evidence', 'required_files_absent', 'not_verified_reasons', 'proof_reason_codes', 'ticks', 'snapshot_build_mean_ns', 'reliable_event_sends', 'unreliable_event_sends', 'source_events', 'average_recipients', 'peers',
-                   'game_cpu_percent_of_one_core', 'generator_thread_cpu_percent_of_one_core', 'host_utilization_percent', 'host_steal_percent', 'memory_available_min_bytes', 'swap_used_max_bytes', 'oom_kill_delta', 'game_socket_drops', 'generator_socket_drops', 'kernel_receive_errors', 'window_traffic', 'run_span_traffic', 'gate_values', 'trajectory'}
+                   'game_cpu_percent_of_one_core', 'generator_thread_cpu_percent_of_one_core', 'host_utilization_percent', 'host_steal_percent', 'memory_available_min_bytes', 'swap_used_max_bytes', 'oom_kill_delta', 'game_socket_drops', 'generator_socket_drops', 'kernel_receive_errors', 'window_traffic', 'run_span_traffic', 'gate_values', 'trajectory', 'achieved_population'}
         self.assertEqual(set(run), allowed)
+        self.assertEqual(set(run['achieved_population']), {'players', 'basis', 'unknown_reason'})
         self.assertNotIn('reasons', run, 'free text from a host stays private')
         self.assertNotIn('evidence_problems', run)
         text = json.dumps(summary)
@@ -1270,3 +1271,129 @@ class CommandLine(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def format_one_session(case):
+    """A confirmed session whose first generation was written in report format 1, as every generation before format 2 was."""
+    original = se._reports
+    with mock.patch.object(se, '_reports', lambda *arguments, **options: original(*arguments, **dict(options, report_format=1))):
+        return confirmed_session(case)
+
+
+class AchievedPopulation(unittest.TestCase):
+    """Achieved is what the window proof backs, kept apart from the target and the offered load, and unknown where the proof does not back it."""
+
+    def test_only_a_complete_proof_of_this_run_backs_a_count(self):
+        trial = dict(run_id='r', target=30)
+        proof = dict(run_id='r', status='complete', reasons=[], facts=dict(target=30, population=dict(authenticated_transitions=30, ticks_in_interval=1800)))
+        self.assertEqual(sr.achieved_population(proof, trial, True), dict(players=30, basis='window_proof_complete', unknown_reason=None))
+        cases = {'evidence_not_verified': (proof, False), 'no_window_proof': (None, True), 'window_proof_of_another_run': (dict(proof, run_id='other'), True),
+                 'window_proof_not_complete': (dict(proof, status='inconclusive', reasons=[dict(code='population_boundary_ambiguous')]), True),
+                 'window_proof_target_differs': (dict(proof, facts=dict(proof['facts'], target=25)), True),
+                 'population_facts_missing': (dict(proof, facts=dict(target=30)), True)}
+        for reason, (document, verified) in cases.items():
+            with self.subTest(reason):
+                self.assertEqual(sr.achieved_population(document, trial, verified), dict(players=None, basis=None, unknown_reason=reason))
+
+    def test_both_report_formats_carry_achieved_apart_from_target_and_offered_load(self):
+        sim, _ = confirmed_session(self)
+        summary = sim.document('gen-0001', 'published/summary.json')
+        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMAS[2])
+        for row in summary['runs']:
+            self.assertIn(row['achieved_population']['players'], (row['target'], None))
+            self.assertIn('offered_load', row)
+            if row['verified'] and row['outcome'] == search.PASS:
+                self.assertEqual(row['achieved_population'], dict(players=row['target'], basis='window_proof_complete', unknown_reason=None))
+        text = (sim.generation('gen-0001') / 'published' / 'summary.md').read_text()
+        self.assertIn('| # | Phase | Target | Achieved | Rep |', text)
+        self.assertIn(sr.ACHIEVED_SCOPE, text)
+        self.assertIn('| # | Phase | Target | Achieved | Rep |', (sim.generation('gen-0001') / se.REPORT_MD).read_text())
+        self.assertEqual(se.reproduce(sim.root, 'gen-0001'), [])
+
+    def test_an_interrupted_run_has_no_achieved_count(self):
+        sim = ef.ExportSim(self, ef.enriched(ef.CONFIRMING))
+        sim.ready()
+        with self.assertRaises(rf.SimulatedCrash):
+            sim.executor(failpoint=rf.crash_at('after_running_commit')).execute()
+        controller, _ = sim.controller()
+        controller.collecting = True
+        controller.prepare()
+        controller.reconcile('operator_collect')
+        controller.wrap_up(run_executor.BatchResult(run_executor.STOPPED, code='operator_collect', detail='test', runs=controller.outcomes))
+        first = sim.document('gen-0001', 'session-report.json')['runs'][0]
+        self.assertEqual(first['outcome'], search.INCOMPLETE)
+        self.assertIsNone(first['achieved_population']['players'])
+        self.assertIsNotNone(first['achieved_population']['unknown_reason'])
+
+
+class FormatCompatibilityAndLineage(unittest.TestCase):
+    def test_a_format_one_generation_still_reproduces_and_publishes_no_achieved_field(self):
+        sim, _ = format_one_session(self)
+        self.assertEqual(sim.document('gen-0001', se.REPORT_JSON)['schema'], sr.REPORT_SCHEMAS[1])
+        summary = sim.document('gen-0001', 'published/summary.json')
+        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMAS[1])
+        self.assertNotIn('achieved_population', summary['runs'][0])
+        self.assertNotIn('Achieved', (sim.generation('gen-0001') / 'published' / 'summary.md').read_text())
+        self.assertEqual(se.reproduce(sim.root, 'gen-0001'), [])
+
+    def test_a_rerender_is_additive_and_keeps_the_same_evidence_and_inventory(self):
+        sim, _ = format_one_session(self)
+        source = sim.generation('gen-0001')
+        kept = tree_bytes(source)
+        evidence_before = {path: data for path, data in tree_bytes(sim.root).items() if not path.startswith('export/')}
+        result = se.rerender(sim.root, 'gen-0001')
+        self.assertEqual(result.generation, 'gen-0002')
+        self.assertEqual(tree_bytes(source), kept, 'the source generation is never touched')
+        self.assertEqual({path: data for path, data in tree_bytes(sim.root).items() if not path.startswith('export/')}, evidence_before, 'no raw evidence was written')
+        top = sim.generation('gen-0002')
+        for name in (se.INVENTORY_FILE, se.SUMS_FILE, 'inputs/registry.json', 'inputs/capacity.json', 'inputs/publication.json', 'inputs/invoices.json', 'published/SHA256SUMS'):
+            self.assertEqual((top / name).read_bytes(), (source / name).read_bytes(), name)
+        lineage = sim.document('gen-0002', se.LINEAGE_FILE)
+        self.assertEqual((lineage['derived_from'], lineage['sums_generation'], lineage['source_report_format'], lineage['report_format']), ('gen-0001', 'gen-0001', 1, 2))
+        self.assertEqual(lineage['source_published']['summary.md'], sha((source / 'published' / 'summary.md').read_bytes()))
+        summary = sim.document('gen-0002', 'published/summary.json')
+        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMAS[2])
+        self.assertEqual(summary['correction_of']['generation'], 'gen-0001')
+        self.assertEqual(summary['raw_evidence']['inventory_sha256'], sha((source / 'published' / 'SHA256SUMS').read_bytes()))
+        old = sim.document('gen-0001', 'published/summary.json')
+        strip = lambda document: {key: value for key, value in document.items() if key not in ('schema', 'runs', 'achieved_scope', 'correction_of')}
+        self.assertEqual(strip(summary), strip(old), 'only the format and the additions differ')
+        self.assertEqual([{key: value for key, value in row.items() if key != 'achieved_population'} for row in summary['runs']], old['runs'])
+        self.assertTrue(all(row['achieved_population']['players'] == row['target'] for row in summary['runs'] if row['verified']))
+        text = (top / 'published' / 'summary.md').read_text()
+        self.assertIn('**Correction.** This generation re-renders `gen-0001`', text)
+        self.assertEqual(ep.guard_problems({name: (top / 'published' / name).read_bytes() for name in ep.PUBLISHED_FILES}, ep.sensitive_values(sim.root, sim.manifest)), [])
+        self.assertEqual(se.verify(sim.root, 'gen-0002'), [])
+        self.assertEqual(se.reproduce(sim.root, 'gen-0002'), [])
+        self.assertEqual(se.reproduce(sim.root, 'gen-0001'), [])
+        self.assertEqual(se.latest_generation(sim.root), 'gen-0002')
+
+    def test_a_rerender_is_refused_unless_the_source_still_holds(self):
+        sim, _ = format_one_session(self)
+        sim2, _ = confirmed_session(self)
+        with self.assertRaisesRegex(ValueError, 'already in the current report format'):
+            se.rerender(sim2.root, 'gen-0001')
+        run_id = sim.records()[0]['run_id']
+        path = sim.run_dir(run_id) / 'game' / 'telemetry' / 'ticks.csv'
+        path.chmod(0o640)
+        path.write_text(path.read_text().replace(',2000000,', ',2000001,'))
+        with self.assertRaisesRegex(ValueError, 'no longer verifies'):
+            se.rerender(sim.root, 'gen-0001')
+        self.assertFalse(sim.generation('gen-0002').exists())
+        self.assertEqual([item.name for item in (sim.root / 'export').iterdir()], ['gen-0001'], 'nothing half-written is left')
+
+    def test_published_text_of_a_rerender_lands_beside_the_old_one_and_never_over_it(self):
+        sim, _ = format_one_session(self)
+        docs = pathlib.Path(tempfile.mkdtemp(prefix='omega-docs-')) / ep.CANONICAL_ROOT
+        self.addCleanup(shutil.rmtree, docs.parents[len(pathlib.Path(ep.CANONICAL_ROOT).parts) - 1], True)
+        destination = ep.RepositoryDocs(docs)
+        sensitive = ep.sensitive_values(sim.root, sim.manifest)
+        ep.publish(sim.root, 'gen-0001', [destination], '2026-11-30T00:00:00Z', sensitive)
+        before = tree_bytes(docs)
+        se.rerender(sim.root, 'gen-0001')
+        receipts = ep.publish(sim.root, 'gen-0002', [destination], '2026-11-30T00:01:00Z', sensitive)
+        self.assertEqual(receipts[0]['status'], ep.VERIFIED_LOCAL)
+        after = tree_bytes(docs)
+        self.assertEqual({path: data for path, data in after.items() if path in before}, before, 'published generation bytes are never replaced')
+        session = sim.manifest['session']['id']
+        self.assertEqual(after['sessions/%s/gen-0002/SHA256SUMS' % session], before['sessions/%s/gen-0001/SHA256SUMS' % session])

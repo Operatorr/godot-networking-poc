@@ -1,4 +1,5 @@
 {
+  "achieved_scope": "Achieved is how many players the window proof shows authenticated in every Tick of the scored window. It is unknown wherever the proof is not complete or the run's evidence is not verified. Target is what the trial requested, and offered load is the scorer's verdict on whether the bots sent what they were scheduled to send.",
   "as_of": "2026-10-30T12:34:51+00:00",
   "condition": {
     "bot": {
@@ -169,10 +170,10 @@
   "manifest_sha256": "68f5c43ba24147f9e4656ed934ac8f42c70be0236a1fa96a4de4da42a08562fd",
   "provider": "DigitalOcean",
   "raw_evidence": {
-    "bytes": 21628468,
+    "bytes": 21632642,
     "files": 292,
     "inventory_file": "SHA256SUMS",
-    "inventory_sha256": "e3c5d1db5d7f1a1a7c6688b91fd8c22d56ab7b7841d54a4b8be54cf7061ee0b9",
+    "inventory_sha256": "ef1de678c7ce3c177983a9075fe1d088c9b677ca0b1bba9a31b3ed3804aeb251",
     "policy": "Raw evidence is never published. The author keeps it privately on one laptop disk (a single copy, by accepted risk) indefinitely, and it is available on request, verifiable against this SHA256 inventory. If that disk is lost, these hashes point at evidence that no longer exists."
   },
   "reads_as": "CPU, memory, gaps, bandwidth and cost are diagnostics and add no gate. ENet loss is a smoothed estimate, not a measured fraction of datagrams dropped.",
@@ -228,7 +229,7 @@
       "verified_at": "2026-10-30T12:34:51+00:00"
     },
     "evidence": {
-      "bytes": 21628468,
+      "bytes": 21632642,
       "controller_inputs_corrupt": 0,
       "controller_inputs_missing": 0,
       "corrupt_files": 0,
@@ -253,6 +254,11 @@
   },
   "runs": [
     {
+      "achieved_population": {
+        "basis": "window_proof_complete",
+        "players": 25,
+        "unknown_reason": null
+      },
       "average_recipients": 9.0,
       "classification": "valid_pass",
       "evidence": {
@@ -661,6 +667,11 @@
       }
     },
     {
+      "achieved_population": {
+        "basis": "window_proof_complete",
+        "players": 50,
+        "unknown_reason": null
+      },
       "average_recipients": 9.0,
       "classification": "capacity_failure",
       "evidence": {
@@ -1069,6 +1080,11 @@
       }
     },
     {
+      "achieved_population": {
+        "basis": "window_proof_complete",
+        "players": 30,
+        "unknown_reason": null
+      },
       "average_recipients": 9.0,
       "classification": "valid_pass",
       "evidence": {
@@ -1477,6 +1493,11 @@
       }
     },
     {
+      "achieved_population": {
+        "basis": "window_proof_complete",
+        "players": 35,
+        "unknown_reason": null
+      },
       "average_recipients": 9.0,
       "classification": "capacity_failure",
       "evidence": {
@@ -1885,6 +1906,11 @@
       }
     },
     {
+      "achieved_population": {
+        "basis": "window_proof_complete",
+        "players": 30,
+        "unknown_reason": null
+      },
       "average_recipients": 9.0,
       "classification": "valid_pass",
       "evidence": {
@@ -3493,6 +3519,11 @@
       }
     },
     {
+      "achieved_population": {
+        "basis": "window_proof_complete",
+        "players": 30,
+        "unknown_reason": null
+      },
       "average_recipients": 9.0,
       "classification": "valid_pass",
       "evidence": {
@@ -5101,6 +5132,11 @@
       }
     },
     {
+      "achieved_population": {
+        "basis": "window_proof_complete",
+        "players": 30,
+        "unknown_reason": null
+      },
       "average_recipients": 9.0,
       "classification": "valid_pass",
       "evidence": {
@@ -6709,7 +6745,7 @@
       }
     }
   ],
-  "schema": "omega.do-session.published-summary/1",
+  "schema": "omega.do-session.published-summary/2",
   "separate_from_cax11": "DigitalOcean evidence only. It is not a CAX11 result, satisfies no part of the historical CAX11 gate and shows nothing about ARM versus x86.",
   "session_id": "do-cap-1v1g-20261030a",
   "source": {

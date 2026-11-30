@@ -12,9 +12,10 @@ un-pauses it. ``collect`` is the other exit, and it stops whatever was left, sea
 ``execute`` and ``resume`` refuse before touching any guest unless this checkout is the frozen controller and adapter revision. ``collect`` may run from any checkout, because stopping and
 cleaning up must never depend on it, but only the frozen revision can make a new decision there. Anything else leaves an unscored run ``INCOMPLETE``, and can only read a retained score or classification that holds up.
 
-None of this has ever been run against a live account. Trials are scored by ``capacity_scorer``, the executor's default, and no argument here
-can replace it or relax the prover. Exit codes: 0 finished or resumed and finished, 2 refused, stopped, or a wrap-up that failed locally
-(its cleanup request still went out).
+As of 2026-11-29 this CLI has run live: ``execute`` and an explicit ``resume`` drove the Gate B lifecycle smoke (issue #74) and ``execute`` the Gate C capacity
+campaign (issue #75), each on a reviewed controller revision earlier than this one. Trials are scored by ``capacity_scorer``, the executor's default, and no argument here
+can replace it or relax the prover. Exit codes: 0 finished or resumed and finished (``execute`` also returns 0 at a lifecycle smoke's checkpoint), 2 refused, stopped,
+or a wrap-up that failed locally (its cleanup request still went out).
 """
 import argparse
 import dataclasses
@@ -43,7 +44,11 @@ def load_session(session_dir):
 
 
 def resume_and_run(client, session_id, build_executor, operator_request_ref, takeover=False):
-    """The one path back in. Control first, then every check, and only then more work. Any refusal leaves the session paused."""
+    """The one path back in. Control first, then every check, and only then more work.
+
+    A refusal leaves a capacity session paused for the operator's ``resume`` or ``collect``, and so does any uncertain or stale refusal. A lifecycle smoke whose one resume
+    was definitively refused under this fence cannot go on, so it is collected and handed to deletion at once, and the batch result says so.
+    """
     try:
         control = client.acquire(session_id, takeover=takeover)
     except registry_client.RegistryRejected as rejection:
@@ -51,7 +56,7 @@ def resume_and_run(client, session_id, build_executor, operator_request_ref, tak
     executor = build_executor(control['fencing_token'])
     outcome = executor.resume(operator_request_ref, control)
     if not outcome['resumed']:
-        return outcome, None
+        return outcome, executor.conclude_refused_resume(outcome)
     return outcome, executor.run_batch()
 
 

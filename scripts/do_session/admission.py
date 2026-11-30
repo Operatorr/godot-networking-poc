@@ -180,7 +180,7 @@ def _check_health(infra_health, sha, reasons):
 
 
 def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create', t0=None,
-          resume_requested=False, current_limits=None):
+          resume_requested=False, current_limits=None, checkpoint_passed=False):
     """Evaluate admission for the legal remaining work.
 
     ``phase`` is 'pre_create', 'provisioning' (t0 recorded but readiness not proven), or
@@ -189,6 +189,11 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
     bound until explicit readiness evidence establishes that setup is complete.
     ``current_limits`` lets a caller prove the limits in force are the manifest's; any
     difference is a changed contract and rejects.
+
+    A lifecycle smoke reserves its interruption and revalidation checkpoint only while it is still
+    ahead: the remaining path holds the run that needs the explicit resume, and neither this
+    admission (``resume_requested``) nor an earlier one (``checkpoint_passed``) comes after it.
+    Once the checkpoint is behind, ``elapsed`` already holds the time it took.
     """
     reasons = []
     evaluated_at = parse_utc(now)
@@ -261,7 +266,9 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
     tail = dict(collection_export_s=timing['collection_export_s']['seconds'], evidence_recovery_grace_s=grace_s,
                 delete_issue_margin_s=session_clock.DELETE_ISSUE_MARGIN_S)
     checkpoint_term = ''
-    if manifest['session']['kind'] == workload_plan.LIFECYCLE_SMOKE:
+    smoke = manifest['session']['kind'] == workload_plan.LIFECYCLE_SMOKE
+    outstanding = smoke and workload_plan.checkpoint_ahead(paths) and not (resume_requested or checkpoint_passed)
+    if outstanding:
         tail['lifecycle_checkpoint_s'] = workload_plan.SMOKE_CHECKPOINT_S
         checkpoint_term = ' + lifecycle_checkpoint'
     required_s = elapsed_s + sum(pre_workload.values()) + maximal['total_s'] + sum(tail.values())
@@ -275,6 +282,7 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
                           scored_hold_s=maximal['scored_hold_s'], run_ids=maximal['run_ids'],
                           trials=maximal['trials']),
         tail_terms=tail, max_session_duration_s=cap_s, teardown_reserve_s=reserve_s,
+        **(dict(lifecycle_checkpoint_outstanding=outstanding) if smoke else {}),
         workload_deadline_c_s=workload_deadline_c_s, required_before_c_s=required_s, slack_s=slack_s,
         next_trial_only_required_s=next_only_required_s,
         next_trial_only_fits=next_only_required_s <= workload_deadline_c_s,

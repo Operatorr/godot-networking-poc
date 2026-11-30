@@ -58,7 +58,7 @@ Don't re-derive what's already written there; read it, then go deep where needed
   control code: the offline planner (immutable manifest, legal search branches, time/spend admission)
   plus the durable session registry, fencing and independent cleanup watchdog, the authorization-gated
   provider adapter, access control and cold bootstrap, fresh-process test runs with explicit resume, the
-  measured two-host window and its proof, and the strict capacity scorer and bounded search endings, so far exercised only offline (fakes and local processes, no real pass) — see its README and issue #61 slices 1–6.
+  measured two-host window and its proof, and the strict capacity scorer and bounded search endings, plus the evidence export. It was exercised offline until 2026-11-29, when Gates A–C (issues #73–#75) ran it live on DigitalOcean at reviewed revisions. See its README ("How this has been tested") and issue #61 slices 1–7.
 - `docs/` — **system of record** (map below).
 
 ## Documentation map

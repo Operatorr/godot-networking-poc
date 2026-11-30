@@ -16,6 +16,11 @@ def has_workload(manifest):
     return kind == 'capacity' or (kind == LIFECYCLE_SMOKE and manifest.get('lifecycle_plan') == SMOKE_PLAN)
 
 
+def checkpoint_ahead(paths):
+    """Whether some legal remaining path still holds the run that must wait for the explicit resume."""
+    return any(trial.phase == SMOKE_PHASE and trial.ordinal == SMOKE_PLAN['resume_before_run'] for path in paths for trial in path)
+
+
 def smoke_trials(session_id):
     """One bot per generator thread and the shortest supported common window."""
     target = SMOKE_PLAN['target']
