@@ -50,6 +50,7 @@ import session_access
 import session_clock
 import session_export
 import ssh_access
+import workload_plan
 
 ROLES = ('game', 'bot')
 EVIDENCE_FAILURE_SCHEMA = 'omega.do-session.evidence-failure/1'
@@ -60,6 +61,11 @@ RUNNER_SOURCE = pathlib.Path(guest_runner.__file__)
 FINISHED, STOPPED, PARTIAL, CONTROL_LOST, CLEANUP_STARTED, REFUSED = ('search_finished', 'stopped', 'partial_search', 'control_lost', 'cleanup_started', 'refused')
 NOT_LAUNCHED = 'not_launched'
 SOURCE_CHANGED = 'source_changed'
+AWAITING_SMOKE_RESUME = 'awaiting_lifecycle_resume'
+RESUME_UNACKNOWLEDGED = 'resume_unacknowledged'
+# A lifecycle smoke has one resume. These refusals say it can never happen, whoever asks again: the plan is over, and its owner collects and asks for deletion.
+# ``headroom_exhausted`` is one only when the time is short, and then the refusal itself says so: an unhealthy watchdog may recover.
+SMOKE_DEFINITIVE_REFUSALS = frozenset(('lifecycle_checkpoint_missing', 'lifecycle_resume_consumed', 'no_eligible_untouched_work', 'no_untouched_work', 'terminal_failure'))
 TERMINAL_FACT_UNACKNOWLEDGED = 'terminal_fact_unacknowledged'
 STOP_RECORD_UNVERIFIED = 'stop_record_unverified'
 DIRECTORY_NOT_DURABLE = 'directory_not_durable'
@@ -139,9 +145,10 @@ class BatchStop(Exception):
 
 
 class ResumeRefused(Exception):
-    def __init__(self, code, detail=''):
+    def __init__(self, code, detail='', definitive=False):
         super().__init__('%s: %s' % (code, detail))
         self.code = code
+        self.definitive = definitive     # no retry can change it: the time is gone, or the plan's state forbids it
         self.detail = str(detail)
 
 
@@ -171,6 +178,15 @@ class Validation:
     """One acknowledged guard, held while a role's transferred bytes are compared. ``retained`` falls when what a comparison found could not be written down durably, and then only the registry's word can end it."""
     path: pathlib.Path
     retained: bool = True
+
+
+def _time_short(result):
+    return any('maximal legal remaining path' in reason for reason in result.reasons)
+
+
+def _only_time_short(result):
+    """Whether an admission refused for want of time and nothing else. Time only runs out, so no retry undoes it. An unhealthy watchdog, say, may recover."""
+    return bool(result.reasons) and all('maximal legal remaining path' in reason for reason in result.reasons)
 
 
 def publish_new(source, target):
@@ -266,6 +282,8 @@ class RunExecutor:
         self.require_counters = require_counters
         self.window_prover = window_prover  # None only in fixtures whose fake guests write no recorder files
         self.session_id = manifest['session']['id']
+        self.lifecycle_smoke = manifest['session'].get('kind') == workload_plan.LIFECYCLE_SMOKE
+        self.lifecycle_resumed = False
         self.timing = {name: manifest['timing_basis'][name]['seconds'] for name in ('process_reset_s', 'recorder_finalization_s', 'per_trial_export_s')}
         self.evidence = provisioner.Evidence(self.session_dir / 'execution', wall)
         self.runner_sha256 = sha256_path(RUNNER_SOURCE)
@@ -645,7 +663,8 @@ class RunExecutor:
     def _admit(self, state, resume=False):
         health = self.client.call('health', session_id=self.session_id)
         status = self._status()
-        result = admission.admit(self.manifest, self.sha, state, health['evaluated_at'], health, phase='pair_ready', t0=status['t0_utc'], resume_requested=resume)
+        result = admission.admit(self.manifest, self.sha, state, health['evaluated_at'], health, phase='pair_ready', t0=status['t0_utc'], resume_requested=resume,
+                                 checkpoint_passed=self.lifecycle_resumed)
         do_session.persist_admission(self.session_dir, result, 'resume' if resume else 'dispatch')
         return result
 
@@ -676,9 +695,9 @@ class RunExecutor:
 
     def _publish_selection(self, state, result):
         selected, _ = self._journal_kinds()
-        if search.next_trial(state).run_id in selected:
+        if result.next_run['run_id'] in selected:
             return      # selected by a controller that crashed before dispatching it: still untouched
-        do_session.publish_selection(self.session_dir, self.sha, state, result, False)
+        do_session.publish_selection(self.session_dir, self.sha, state, result, self.lifecycle_resumed)
 
     def _run_dir(self, run_id):
         return self.session_dir / 'runs' / run_id
@@ -751,7 +770,7 @@ class RunExecutor:
         A stale controller does neither, and nor does code other than the frozen revision: it changes nothing, and C still arrives.
         """
         result = self.execute()
-        if result.status == CONTROL_LOST or result.code == SOURCE_CHANGED:
+        if result.status in (CONTROL_LOST, AWAITING_SMOKE_RESUME) or result.code == SOURCE_CHANGED:
             return result
         self.wrap_up(result)
         return result
@@ -771,9 +790,13 @@ class RunExecutor:
                 result = self._admit(state)
                 if result.decision == admission.NO_REMAINING_WORK:
                     label = result.search['status']
-                    return BatchResult(FINISHED if label in SEARCH_ENDINGS else STOPPED, search_status=label, detail=result.search['detail'], runs=self.outcomes)
+                    finished = label in SEARCH_ENDINGS or label == workload_plan.SMOKE_COMPLETE
+                    return BatchResult(FINISHED if finished else STOPPED, search_status=label, detail=result.search['detail'], runs=self.outcomes)
                 if not result.admitted:
                     return self._refused_admission(result)
+                if self.lifecycle_smoke and result.next_run['ordinal'] == 2 and not self.lifecycle_resumed:
+                    self._note('lifecycle_checkpoint', next_run_id=result.next_run['run_id'])
+                    return BatchResult(AWAITING_SMOKE_RESUME, detail='the second lifecycle run requires explicit resume', runs=self.outcomes)
                 self._one_run(state, result)
         except ControlLost as lost:
             self._note('control_lost', code=lost.code, detail=lost.detail)
@@ -810,8 +833,7 @@ class RunExecutor:
             raise BatchStop(REFUSED, SOURCE_CHANGED, '; '.join(problems))
 
     def _refused_admission(self, result):
-        time_short = any('maximal legal remaining path' in reason for reason in result.reasons)
-        if time_short:
+        if _time_short(result):
             do_session.append_journal(self.session_dir, dict(kind='stop', manifest_sha256=self.sha, reason='time_exhausted',
                                                              stopped_at=result.evaluated_at))
             return BatchResult(PARTIAL, search_status='partial_time_exhausted', code='time_exhausted', detail='; '.join(result.reasons), runs=self.outcomes)
@@ -838,7 +860,7 @@ class RunExecutor:
 
     def _one_run(self, state, result):
         self._require_no_open_stop()
-        trial = search.next_trial(state)
+        trial = search.trial_from_dict(result.next_run)
         self._require_durable_run_dir(trial.run_id)
         self._publish_selection(state, result)
         self.failpoint('after_selection')
@@ -2054,12 +2076,16 @@ class RunExecutor:
         history = dict(requested_at=session_clock.iso(self.wall()), operator_request_ref=operator_request_ref, fencing_token=self.token, checks=checks)
         try:
             self._resume_checks(control, checks)
-            self.client.mutate('record_resume', session_id=self.session_id, fencing_token=self.token, operator_request_ref=operator_request_ref, checks=checks)
+            self._record_resume(operator_request_ref, checks)
+            self.lifecycle_resumed = self.lifecycle_smoke
             history.update(decision='resumed')
             return dict(resumed=True, checks=checks, next_run_id=checks['next_run_id'])
         except ResumeRefused as refused:
             history.update(decision='refused', code=refused.code, detail=refused.detail)
-            return dict(resumed=False, code=refused.code, detail=refused.detail, checks=checks)
+            outcome = dict(resumed=False, code=refused.code, detail=refused.detail, checks=checks)
+            if refused.definitive:
+                outcome['definitive'] = True
+            return outcome
         except registry_client.RegistryRejected as rejection:
             history.update(decision='refused', code=rejection.code, detail=str(rejection.message))
             return dict(resumed=False, code=rejection.code, detail=str(rejection.message), checks=checks)
@@ -2072,6 +2098,55 @@ class RunExecutor:
             return dict(resumed=False, code='controller_failure', detail=type(error).__name__, checks=checks)
         finally:
             self._note('resume_request', **history)
+
+    def _record_resume(self, operator_request_ref, checks):
+        """One request id per fence, so a lost acknowledgment replays the resume this controller made instead of asking for another one.
+
+        The client already retries under that id. One more explicit replay follows a reply that never came, and if that is lost too the outcome is
+        unknown: it is reported as such, and nothing here assumes either answer. The registry allows a lifecycle smoke one resume only.
+        """
+        arguments = dict(session_id=self.session_id, fencing_token=self.token, operator_request_ref=operator_request_ref, checks=checks)
+        if not self.lifecycle_smoke:
+            return self.client.mutate('record_resume', **arguments)
+        request_id = 'resume:%s:%d' % (self.session_id, self.token)
+        try:
+            return self.client.mutate('record_resume', request_id, **arguments)
+        except registry_client.RegistryUnavailable as error:
+            self._note('resume_unacknowledged', detail=cleanup_provider.redact(error))
+        try:
+            return self.client.mutate('record_resume', request_id, **arguments)
+        except registry_client.RegistryUnavailable as error:
+            raise ResumeRefused(RESUME_UNACKNOWLEDGED, 'the registry did not acknowledge the resume, and whether it was recorded is unknown: ' + cleanup_provider.redact(error))
+
+    def conclude_refused_resume(self, outcome):
+        """A lifecycle smoke whose one resume was definitively refused under this controller's own fence cannot go on, so it is collected and handed to deletion now rather than left paused until C.
+
+        Only the refusals that no retry can change qualify. An uncertain, stale or possibly passing condition leaves the session paused as before, with the watchdog still deleting by C.
+        A capacity session is never concluded here: its operator chooses between ``resume`` and ``collect``. Returns the wrapped-up result, or None when nothing was done.
+        """
+        definitive = outcome.get('code') in SMOKE_DEFINITIVE_REFUSALS or outcome.get('definitive') is True
+        if not self.lifecycle_smoke or outcome.get('resumed') or not definitive or (outcome.get('checks') or {}).get('control_exclusive') is not True:
+            return None
+        self._note('lifecycle_smoke_ended', code=outcome.get('code'))
+        self.collecting = True
+        if not self.prepared:
+            try:
+                self.prepare()
+                self.reconcile('lifecycle_resume_refused')
+            except (BatchStop, GuestLost, ControlLost, ResumeRefused, RunAborted, CleanupStarted, ssh_access.HostVerificationFailed, cleanup_provider.ProviderError,
+                    registry_client.RegistryRejected, registry_client.RegistryUnavailable) + LOCAL_FAILURES as error:
+                self._note('lifecycle_smoke_reconcile_failed', detail=type(error).__name__ + ': ' + cleanup_provider.redact(error))     # the cleanup request below still goes out
+        result = BatchResult(STOPPED, search_status='stopped_lifecycle_smoke', code='lifecycle_resume_refused', detail='%s: %s' % (outcome.get('code'), outcome.get('detail')), runs=self.outcomes)
+        self.wrap_up(result)
+        return result
+
+    def _require_smoke_checkpoint(self, records):
+        """The first window's PASS must have been committed by the controller that ran it, before anything interrupted it. A verdict reached later from what was left is kept, and authorizes nothing."""
+        first = next((row for row in records if (row.get('trial') or {}).get('ordinal') == 1), None)
+        if first is None or first['outcome'] != search.PASS or not first['evidence_ref']:
+            raise ResumeRefused('lifecycle_checkpoint_missing', 'the first lifecycle run has no committed PASS')
+        if first.get('interrupted_at') is not None:
+            raise ResumeRefused('lifecycle_checkpoint_missing', 'the first lifecycle run was interrupted (%s) before its verdict was committed; its evidence is kept and cannot authorize the second window' % first.get('interrupted_reason'))
 
     def _require_resumable(self, status):
         """What an interruption can never excuse. All of it comes from the registry, none from local files."""
@@ -2094,6 +2169,8 @@ class RunExecutor:
             raise ResumeRefused('manifest_changed', 'the registry holds a different manifest')
         manifest_mod.verify_manifest(self.manifest, self.sha)
         checks['manifest_unchanged'] = True
+        if self.lifecycle_smoke and any(event['kind'] == 'resumed' for event in self.client.call('journal', session_id=self.session_id)):
+            raise ResumeRefused('lifecycle_resume_consumed', 'this lifecycle smoke already used its one resume')
         now = session_clock.parse(self.client.call('health', session_id=self.session_id)['evaluated_at'])
         if now >= session_clock.parse(status['cleanup_c_utc']):     # the registry's clock, never this machine's
             raise ResumeRefused('deadline_reached', status['cleanup_c_utc'])
@@ -2119,13 +2196,15 @@ class RunExecutor:
         status = self._status()
         self._require_resumable(status)
         records = self._records()
+        if self.lifecycle_smoke:
+            self._require_smoke_checkpoint(records)
         state = self._search_state(records)
         first = self._admit(state, resume=True)
         if first.decision == admission.NO_REMAINING_WORK:
             raise ResumeRefused('no_eligible_untouched_work', first.search['status'] + ': ' + first.search['detail'])
         if not first.admitted:
-            raise ResumeRefused('headroom_exhausted', '; '.join(first.reasons))
-        trial = search.next_trial(state)
+            raise ResumeRefused('headroom_exhausted', '; '.join(first.reasons), definitive=_only_time_short(first))
+        trial = search.trial_from_dict(first.next_run)
         checks['next_run_id'] = trial.run_id
         problems = self.readiness_problems(self.report)
         if problems:
@@ -2139,7 +2218,7 @@ class RunExecutor:
         # Revalidation took time, and only an admission after it can answer for what is left.
         final = self._admit(state, resume=True)
         if not final.admitted:
-            raise ResumeRefused('headroom_exhausted', '; '.join(final.reasons))
+            raise ResumeRefused('headroom_exhausted', '; '.join(final.reasons), definitive=_only_time_short(final))
         checks['headroom_admitted'] = True
 
     # ---- the end of a batch ------------------------------------------------------------------
@@ -2200,14 +2279,18 @@ class RunExecutor:
         for key in list(self.stops_unheard):
             if not self._send_stop(key):     # its file stays for the next controller, and the cleanup below still goes ahead
                 self._wrap_up_problem(result, 'run %s: the registry has not acknowledged the stop fact %s' % key)
-        self._retain_capacity_report()
+        if not self.lifecycle_smoke:
+            self._retain_capacity_report()
         try:
             self.client.mutate('record_measurement', session_id=self.session_id, fencing_token=self.token, outcome=label, ref='execution/journal.ndjson')
         except registry_client.RegistryRejected as rejection:
             self._note('wrap_up_rejected', code=rejection.code, detail=str(rejection.message))
         except registry_client.RegistryUnavailable as error:
             self._note('wrap_up_unacknowledged', detail=cleanup_provider.redact(error))
-        evidence_status, inventory_ref = self._export_session(result, evidence_status, inventory_ref)
+        if self.lifecycle_smoke:
+            evidence_status, inventory_ref = self._verify_smoke_evidence(result, evidence_status, inventory_ref)
+        else:
+            evidence_status, inventory_ref = self._export_session(result, evidence_status, inventory_ref)
         try:
             self.client.mutate('record_evidence', session_id=self.session_id, fencing_token=self.token, status=evidence_status, ref=inventory_ref or 'no session export was written')
         except registry_client.RegistryRejected as rejection:
@@ -2231,6 +2314,34 @@ class RunExecutor:
             self._wrap_up_problem(result, 'no session export was written: ' + '; '.join(exported.problems)[:400])
             return status, reference
         return exported.status, exported.ref
+
+    def _verify_smoke_evidence(self, result, status, reference):
+        """A lifecycle smoke keeps its private run evidence and makes no capacity export. Only the private verifier's whole verdict can say ``complete``, from a document kept create-only;
+        anything less keeps the worse of its word and the run-level inventory's. Nothing here stands between a batch and its cleanup."""
+        try:
+            records = self._records()
+        except (registry_client.RegistryRejected, registry_client.RegistryUnavailable) as error:
+            self._note('smoke_evidence_without_registry', detail=cleanup_provider.redact(error))
+            return status, reference
+        try:
+            document = session_export.smoke_evidence(self.session_dir, records=records, snapshot=session_export.registry_snapshot(self.client, self.session_id), token=self.token,
+                                                     never_created=self.never_created)
+            verdict = document['status']
+            for attempt in range(100):
+                name = 'smoke-evidence-token%d-%d.json' % (self.token, attempt)
+                if not (self.evidence.root / name).exists():
+                    path = self.evidence.artifact(name, document)
+                    break
+            else:
+                raise ValueError('too many wrap-ups under one token')
+        except Exception as error:     # a defect in the verifier must cost its verdict and nothing else
+            self._note('smoke_evidence_failed', detail=type(error).__name__)
+            self._wrap_up_problem(result, 'the lifecycle smoke evidence was not verified: ' + type(error).__name__)
+            return status, reference
+        self._note('smoke_evidence_verified', status=verdict, problems=document['problems'][:20])
+        if verdict == 'complete':
+            return verdict, 'execution/%s#sha256:%s' % (name, sha256_path(path))
+        return session_export._worse(status, verdict), reference
 
     def _runs_on_record(self):
         """With no registry to ask, the search journal and the directories are what is left, and an export over those is still worth having."""

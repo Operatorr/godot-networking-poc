@@ -12,6 +12,7 @@ import registry_client
 import registry_fixtures as rf
 import remote_authorization
 import session_clock
+import workload_plan
 
 SESSION = 'do-cap-1v1g-20261030a'
 CAP_S = 14400
@@ -37,6 +38,8 @@ def session_of_kind(session_id, cap_s, kind, retained=(), telemetry_schema=None,
     session = conditions['session']
     session.update(id=session_id, kind=kind, ownership_tags=dict(session='omega-session:' + session_id, game='omega-role:game:' + session_id,
                                                                  bot='omega-role:bot:' + session_id))
+    if kind == workload_plan.LIFECYCLE_SMOKE:
+        conditions['lifecycle_plan'] = dict(workload_plan.SMOKE_PLAN)
     conditions['evidence']['local_root'] = 'loadtest-runs/digitalocean/' + session_id
     conditions['limits'].update(max_session_duration_s=cap_s)
     return manifest_mod.freeze_manifest(conditions, fx.preflight(), fx.FROZEN_AT)

@@ -24,9 +24,15 @@ import measurement_window as mw
 import search
 import session_clock
 
-REPORT_SCHEMA = 'omega.do-session.session-report/1'
-RUN_SUMMARY_SCHEMA = 'omega.do-session.run-summary/1'
+# Format 2 adds each run's proof-backed achieved population and, for a re-rendered generation, its lineage. Format 1 stays renderable, so every older generation still reproduces byte for byte.
+REPORT_SCHEMAS = {1: 'omega.do-session.session-report/1', 2: 'omega.do-session.session-report/2'}
+CURRENT_FORMAT = 2
+REPORT_SCHEMA = REPORT_SCHEMAS[CURRENT_FORMAT]
+# Optional fields extend the public schema without changing the version existing readers expect.
 COMPACT_SCHEMA = 'omega.do-session.published-summary/1'
+RUN_SUMMARY_SCHEMA = 'omega.do-session.run-summary/1'
+ACHIEVED_SCOPE = ('Achieved is how many players the window proof shows authenticated in every Tick of the scored window. It is unknown wherever the proof is not complete '
+                  'or the run\'s evidence is not verified. Target is what the trial requested, and offered load is the scorer\'s verdict on whether the bots sent what they were scheduled to send.')
 PROVIDER_LABEL = 'DigitalOcean'
 SEPARATE_FROM_CAX11 = 'DigitalOcean evidence only. It is not a CAX11 result, satisfies no part of the historical CAX11 gate and shows nothing about ARM versus x86.'
 RAW_EVIDENCE_POLICY = 'Raw evidence is never published. The author keeps it privately on one laptop disk (a single copy, by accepted risk) indefinitely, and it is available on request, verifiable against this SHA256 inventory. If that disk is lost, these hashes point at evidence that no longer exists.'
@@ -424,16 +430,40 @@ def _read(path):
     return document if isinstance(document, dict) else None
 
 
+def achieved_population(proof, trial, verified):
+    """How many players were held through the scored window, and only as far as the window proof shows it. A proof is complete only when every Tick across the whole uncertain
+    interval held exactly the target and every bot authenticated before it, so that is the one count it backs. Anything less is unknown, with the reason, and never a guess."""
+    def unknown(reason):
+        return dict(players=None, basis=None, unknown_reason=reason)
+    if not verified:
+        return unknown('evidence_not_verified')
+    if not isinstance(proof, dict):
+        return unknown('no_window_proof')
+    if proof.get('run_id') != trial.get('run_id'):
+        return unknown('window_proof_of_another_run')
+    if proof.get('status') != mw.COMPLETE or proof.get('reasons'):
+        return unknown('window_proof_not_complete')
+    facts = proof.get('facts') if isinstance(proof.get('facts'), dict) else {}
+    population = facts.get('population') if isinstance(facts.get('population'), dict) else {}
+    target = trial.get('target')
+    if not mw.is_count(target) or facts.get('target') != target:
+        return unknown('window_proof_target_differs')
+    if not mw.is_count(population.get('authenticated_transitions')) or population['authenticated_transitions'] < target or not population.get('ticks_in_interval'):
+        return unknown('population_facts_missing')
+    return dict(players=target, basis='window_proof_complete', unknown_reason=None)
+
+
 def run_row(session_dir, row, roles, controller_problems=()):
     """One trial: what the journal said, whether its files hold up, and what they show. ``row`` is one row of ``capacity_report.build``, which already held the verdict to its files. ``controller_problems`` is what the inventory found missing of the controller's own inputs for it, which a verdict that still verifies does not answer."""
     run_dir = pathlib.Path(session_dir) / 'runs' / row['run_id']
     proof = _read(run_dir / 'window-proof.json')
     score = _read(run_dir / capacity_scorer.SCORE_FILE) if row.get('score_sha256') is not None and not row.get('evidence_problems') else None
     trial = dict(run_id=row['run_id'], phase=row['phase'], target=row['target'], repetition=row['repetition'], hold_s=row['hold_s'])
+    verified = row.get('outcome') is not None and not row.get('evidence_problems') and not controller_problems and all(item['status'] == 'verified' and not item.get('required_absent') for item in roles.values())
     return dict(trial, ordinal=row['ordinal'], outcome=row['outcome'], classification=row.get('classification'), reasons=list(row.get('reasons') or ()), offered_load=row.get('offered_load'), gates=dict(row.get('gates') or {}), gate_values=dict(row.get('values') or {}),
                 proof_reason_codes=sorted({str(item.get('code')) for item in (proof or {}).get('reasons') or () if isinstance(item, dict)}), evidence_problems=list(row.get('evidence_problems') or ()) + list(controller_problems), hard_facts=[dict(outcome=fact.get('outcome'), record=fact.get('record')) for fact in row.get('hard_facts') or ()],
                 superseded_decisions=[dict(file=item.get('file'), outcome=item.get('outcome')) for item in row.get('superseded_decisions') or ()], unverified_stop_records=[dict(record=item.get('record'), sha256=item.get('sha256')) for item in row.get('unverified_stop_records') or ()],
-                evidence_roles=roles, verified=row.get('outcome') is not None and not row.get('evidence_problems') and not controller_problems and all(item['status'] == 'verified' and not item.get('required_absent') for item in roles.values()), diagnostics=run_diagnostics(run_dir, proof, score, trial, (_read(pathlib.Path(session_dir) / 'manifest.json') or {}).get('workload')))
+                evidence_roles=roles, verified=verified, achieved_population=achieved_population(proof, trial, verified), diagnostics=run_diagnostics(run_dir, proof, score, trial, (_read(pathlib.Path(session_dir) / 'manifest.json') or {}).get('workload')))
 
 
 def run_summary(session_dir, row, roles, controller_problems=()):
@@ -577,8 +607,16 @@ def _confirmations(rows):
     return dict(runs=numbers, spread=spread)
 
 
-def build(session_dir, inventory, registry, capacity, invoices=(), publication=None):
-    """The whole document, from what was written down. No value in it comes from a clock or a host."""
+def build(session_dir, inventory, registry, capacity, invoices=(), publication=None, report_format=CURRENT_FORMAT, lineage=None):
+    """The whole document, from what was written down. No value in it comes from a clock or a host.
+
+    ``report_format`` 1 is what every generation before format 2 rendered, kept so that ``reproduce`` still answers for them. ``lineage`` names the generation a re-rendered one
+    came from, and only format 2 can carry it.
+    """
+    if report_format not in REPORT_SCHEMAS:
+        raise ValueError('unknown report format %r' % (report_format,))
+    if lineage is not None and report_format < 2:
+        raise ValueError('report format 1 carries no lineage')
     session_dir = pathlib.Path(session_dir)
     manifest = json.loads((session_dir / 'manifest.json').read_text())
     roles_by_run = {}
@@ -586,6 +624,8 @@ def build(session_dir, inventory, registry, capacity, invoices=(), publication=N
         roles_by_run.setdefault(entry['run_id'], {})[entry['role']] = {key: entry.get(key) for key in ('status', 'required_absent', 'partial_retained', 'problems')}
     controller = inventory.get('controller_inputs') or {}
     rows = [run_row(session_dir, row, roles_by_run.get(row['run_id'], {}), (controller.get('by_run') or {}).get(row['run_id'], ())) for row in capacity['trials']]
+    if report_format < 2:
+        rows = [{key: value for key, value in row.items() if key != 'achieved_population'} for row in rows]
     status = (registry or {}).get('status') if isinstance((registry or {}).get('status'), dict) else None
     evidence_status = inventory.get('status')
     claim = dict(capacity['claim'])
@@ -599,7 +639,12 @@ def build(session_dir, inventory, registry, capacity, invoices=(), publication=N
     events = _event_times(registry)
     recovery = [dict(first_failure=event['data'].get('first_failure'), deadline=event['data'].get('deadline')) for event in events.get('evidence_recovery') or () if isinstance(event.get('data'), dict)]
     measurement = dict(search_status=capacity.get('status'), claim=claim, journal_claim_withheld=withheld or (capacity.get('journal_claim') if capacity['evidence']['disputed_trials'] else None), evidence_verified_by_report=capacity['evidence'].get('verified'), disputed_trials=list(capacity['evidence']['disputed_trials']), superseded_trials=list(capacity['evidence']['superseded_trials']), recorded_measurement=(status or {}).get('measurement'))
-    return dict(schema=REPORT_SCHEMA, provider=PROVIDER_LABEL, label=manifest['session']['condition']['name'], session_id=manifest['session']['id'], separate_from_cax11=SEPARATE_FROM_CAX11, establishes=bool(claim.get('confirmed')), as_of=(registry or {}).get('as_of'), kind=manifest['session'].get('kind'),
+    extra = {}
+    if report_format >= 2:
+        extra.update(achieved_scope=ACHIEVED_SCOPE)
+    if lineage is not None:
+        extra.update(lineage=dict(lineage))
+    return dict(extra, schema=REPORT_SCHEMAS[report_format], provider=PROVIDER_LABEL, label=manifest['session']['condition']['name'], session_id=manifest['session']['id'], separate_from_cax11=SEPARATE_FROM_CAX11, establishes=bool(claim.get('confirmed')), as_of=(registry or {}).get('as_of'), kind=manifest['session'].get('kind'),
                 results=dict(measurement=measurement, evidence=dict(status=evidence_status, problems=list(inventory.get('problems') or ()), files=inventory.get('file_count'), bytes=inventory.get('total_bytes'), roles=len(inventory.get('roles') or ()), required_session_missing=list(inventory.get('required_session_missing') or ()), controller_inputs_missing=list(controller.get('missing') or ()), controller_inputs_corrupt=list(controller.get('corrupt') or ()), not_inventoried=[dict(item) for item in inventory.get('not_inventoried') or ()], partial_files=len(inventory.get('partial_files') or ()), corrupt_files=len(inventory.get('corrupt_files') or ())), cleanup=cleanup),
                 condition=dict(region=manifest['roles']['game'].get('region'), public_route=manifest['roles']['game'].get('public_route'), game=_role_condition(manifest, 'game'), bot=_role_condition(manifest, 'bot'), workload=manifest.get('workload'), telemetry_schema=manifest.get('telemetry_schema')), source=dict(manifest.get('source') or {}), manifest_sha256=inventory.get('manifest_sha256'),
                 records=dict(admissions=inventory.get('admissions'), resume_history=_resume_history(session_dir), recovery_episode=recovery[0] if recovery else None, fencing_tokens=sorted({event['data'].get('token') for event in events.get('control_acquired') or () if isinstance(event.get('data'), dict) and event['data'].get('token') is not None}), registry_journal=(registry or {}).get('verify_journal')),
@@ -621,6 +666,16 @@ def _nested(row, *path):
     for key in path:
         row = row.get(key) if isinstance(row, dict) else None
     return row
+
+
+def _achieved_cell(achieved):
+    return 'unknown (%s)' % _cell(achieved.get('unknown_reason')) if achieved.get('players') is None else str(achieved['players'])
+
+
+def _lineage_line(lineage):
+    return ('**Correction.** This generation re-renders `%s` from the same retained evidence and the same `SHA256SUMS` (sha256 `%s`) to add each run\'s achieved population. '
+            'Nothing was measured again. The `%s` text stays published unchanged (`summary.md` sha256 `%s`, `summary.json` sha256 `%s`).'
+            % (_cell(lineage.get('derived_from')), _cell(lineage.get('published_sums_sha256')), _cell(lineage.get('derived_from')), _cell((lineage.get('source_published') or {}).get('summary.md')), _cell((lineage.get('source_published') or {}).get('summary.json'))))
 
 
 def _peer_peak_cell(peers):
@@ -683,10 +738,19 @@ def render(document):
         item = condition[role]
         lines.append('- %s: `%s`, %s vCPU, %s MiB, %s, image `%s`.' % (role, _cell(item['size_slug']), _cell(item['vcpus']), _cell(item['memory_mib']), _cell(item['architecture']), _cell(item['image_id'])))
     source = document['source']
-    lines += ['- Source `%s`, controller `%s`, adapter `%s`; manifest `%s`.' % (_cell(source.get('benchmark_sha')), _cell(source.get('controller_sha')), _cell(source.get('adapter_sha')), _cell(document['manifest_sha256'])), '', '## Every trial', '', '| # | Phase | Target | Rep | Hold (s) | Outcome | Offered load | Continuity | Errors | Ticks | Game socket | RTT p95 | ENet loss | Verified |', '| ---: | --- | ---: | ---: | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
-    for row in document['runs']:
-        gates = row['gates']
-        lines.append('| %d | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (row['ordinal'], row['phase'], row['target'], row['repetition'], row['hold_s'], row['outcome'] or 'pending', row['offered_load'] or 'no score', *[gates.get(name, 'no score') for name in capacity_scorer.GATE_NAMES], 'yes' if row['verified'] else 'no'))
+    lines += ['- Source `%s`, controller `%s`, adapter `%s`; manifest `%s`.' % (_cell(source.get('benchmark_sha')), _cell(source.get('controller_sha')), _cell(source.get('adapter_sha')), _cell(document['manifest_sha256'])), '']
+    if 'lineage' in document:
+        lines += [_lineage_line(document['lineage']), '']
+    if 'achieved_scope' in document:
+        lines += ['## Every trial', '', document['achieved_scope'], '', '| # | Phase | Target | Achieved | Rep | Hold (s) | Outcome | Offered load | Continuity | Errors | Ticks | Game socket | RTT p95 | ENet loss | Verified |', '| ---: | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+        for row in document['runs']:
+            gates = row['gates']
+            lines.append('| %d | %s | %d | %s | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (row['ordinal'], row['phase'], row['target'], _achieved_cell(row['achieved_population']), row['repetition'], row['hold_s'], row['outcome'] or 'pending', row['offered_load'] or 'no score', *[gates.get(name, 'no score') for name in capacity_scorer.GATE_NAMES], 'yes' if row['verified'] else 'no'))
+    else:
+        lines += ['## Every trial', '', '| # | Phase | Target | Rep | Hold (s) | Outcome | Offered load | Continuity | Errors | Ticks | Game socket | RTT p95 | ENet loss | Verified |', '| ---: | --- | ---: | ---: | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+        for row in document['runs']:
+            gates = row['gates']
+            lines.append('| %d | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (row['ordinal'], row['phase'], row['target'], row['repetition'], row['hold_s'], row['outcome'] or 'pending', row['offered_load'] or 'no score', *[gates.get(name, 'no score') for name in capacity_scorer.GATE_NAMES], 'yes' if row['verified'] else 'no'))
     for row in document['runs']:
         notes = ['- Evidence %s: %s' % (role, _role_line(item)) for role, item in sorted(row['evidence_roles'].items()) if item['status'] != 'verified' or item.get('required_absent') or item.get('partial_retained')]
         notes += ['- Not verified: ' + item for item in row['evidence_problems']]
@@ -714,7 +778,8 @@ def _compact_run(row):
     ticks, server = value['ticks'], value['server']
     game, bot = value['window']['game'], value['window']['bot']
     game_traffic, bot_traffic = game.get('traffic') or {}, bot.get('traffic') or {}
-    return dict(run_id=row['run_id'], ordinal=row['ordinal'], phase=row['phase'], target=row['target'], repetition=row['repetition'], hold_s=row['hold_s'], outcome=row['outcome'], classification=row['classification'], offered_load=row['offered_load'], gates={name: row['gates'].get(name) for name in capacity_scorer.GATE_NAMES}, verified=row['verified'], evidence={role: item['status'] for role, item in sorted(row['evidence_roles'].items())}, required_files_absent=sum(len(item.get('required_absent') or ()) for item in row['evidence_roles'].values()),
+    extra = dict(achieved_population={key: row['achieved_population'].get(key) for key in ('players', 'basis', 'unknown_reason')}) if 'achieved_population' in row else {}
+    return dict(extra, run_id=row['run_id'], ordinal=row['ordinal'], phase=row['phase'], target=row['target'], repetition=row['repetition'], hold_s=row['hold_s'], outcome=row['outcome'], classification=row['classification'], offered_load=row['offered_load'], gates={name: row['gates'].get(name) for name in capacity_scorer.GATE_NAMES}, verified=row['verified'], evidence={role: item['status'] for role, item in sorted(row['evidence_roles'].items())}, required_files_absent=sum(len(item.get('required_absent') or ()) for item in row['evidence_roles'].values()),
                 not_verified_reasons=len(row['evidence_problems']), proof_reason_codes=[code for code in row['proof_reason_codes'] if code.replace('_', '').isalnum()], gate_values=dict(value['gate_values']), trajectory=dict(value['trajectory']), ticks=dict(p50_work_ns=ticks.get('p50_work_ns'), p90_work_ns=ticks.get('p90_work_ns'), p95_work_ns=ticks.get('p95_work_ns'), p99_work_ns=ticks.get('p99_work_ns'), max_work_ns=ticks.get('max_work_ns'), over_budget_at_most=ticks.get('over_budget_at_most'), over_budget_at_least=ticks.get('over_budget_at_least'), achieved_per_s=ticks.get('achieved_ticks_per_s'), lag_max_s=ticks.get('accumulator_lag_max_s'), count=ticks.get('ticks')),
                 snapshot_build_mean_ns=_nested(server, 'snapshot_build', 'mean_ns'), reliable_event_sends=server.get('reliable_event_sends'), unreliable_event_sends=server.get('unreliable_event_sends'), source_events=server.get('source_events'), average_recipients=server.get('average_recipients'), peers={key: value['peers'][key] for key in ('rtt_p95_ms', 'rtt_max_ms', 'rtt_samples', 'loss_estimate_peak_per_second_mean', 'loss_estimate_window_mean', 'loss_estimate_peer_peak', 'loss_estimate_peer_peak_bot', 'loss_estimate_peer_peak_at_bot_mono_ns', 'loss_estimator', 'loss_estimate_peer_peak_scope')},
                 game_cpu_percent_of_one_core=_nested(game, 'process', 'percent_of_one_core'), generator_thread_cpu_percent_of_one_core=[item['percent_of_one_core'] for item in _nested(bot, 'process', 'threads') or ()], host_utilization_percent=_nested(game, 'host', 'utilization_percent'), host_steal_percent=_nested(game, 'host', 'steal_percent'), memory_available_min_bytes=_nested(game, 'memory', 'available_min_bytes'), swap_used_max_bytes=_nested(game, 'memory', 'swap_used_max_bytes'), oom_kill_delta=_nested(game, 'memory', 'host_oom_kill_delta'),
@@ -740,7 +805,13 @@ def compact(document, sums_sha256, raw_files, raw_bytes):
     measurement, evidence, cleanup = results['measurement'], results['evidence'], results['cleanup']
     claim = measurement['claim']
     condition = document['condition']
-    return dict(schema=COMPACT_SCHEMA, provider=document['provider'], label=document['label'], session_id=document['session_id'], separate_from_cax11=document['separate_from_cax11'], establishes=document['establishes'], as_of=document['as_of'],
+    extra = {}
+    if 'achieved_scope' in document:
+        extra.update(achieved_scope=document['achieved_scope'])
+    if 'lineage' in document:
+        lineage = document['lineage']
+        extra.update(correction_of=dict(generation=lineage.get('derived_from'), published=dict(lineage.get('source_published') or {}), reason=lineage.get('reason')))
+    return dict(extra, schema=COMPACT_SCHEMA, provider=document['provider'], label=document['label'], session_id=document['session_id'], separate_from_cax11=document['separate_from_cax11'], establishes=document['establishes'], as_of=document['as_of'],
                 results=dict(measurement=dict(search_status=measurement['search_status'], claim={key: claim.get(key) for key in ('kind', 'players', 'lower_bound', 'search_cap_reached', 'confirmed', 'statement')}, history_not_vouched_for=_safe_text((measurement['journal_claim_withheld'] or {}).get('statement'))), evidence=dict(status=evidence['status'], files=evidence['files'], bytes=evidence['bytes'], partial_files=evidence['partial_files'], corrupt_files=evidence['corrupt_files'], required_session_missing=len(evidence['required_session_missing']), controller_inputs_missing=len(evidence['controller_inputs_missing']), controller_inputs_corrupt=len(evidence['controller_inputs_corrupt']), paths_not_inventoried=len(evidence['not_inventoried'])),
                              cleanup=dict(known=cleanup['known'], outcome=cleanup['outcome'], overall=cleanup.get('overall'), verified_absent=cleanup['verified_absent'], verified_at=cleanup.get('verified_at'), overrun_s=cleanup.get('overrun_s'), overdue=cleanup.get('overdue'), unresolved_creates=cleanup.get('unresolved_creates'), statement=cleanup['statement'], resources=[dict(kind=item['kind'], status=item['status'], attempts=item['attempts'], verified_absent_at=item['verified_absent_at']) for item in cleanup.get('resources') or ()], incidents=[dict(kind=item['kind'], status=item['status'], opened_at=item['opened_at'], resolved_at=item['resolved_at'], overrun_s=item['overrun_s']) for item in cleanup.get('incidents') or ()])),
                 condition=dict(region=condition['region'], public_route=condition['public_route'], game=condition['game'], bot=condition['bot'], workload=condition['workload'], telemetry_schema=condition['telemetry_schema']), source={key: document['source'].get(key) for key in ('benchmark_sha', 'controller_sha', 'adapter_sha', 'rust_toolchain', 'target_triple', 'profile', 'cargo_lock_sha256', 'server_config_sha256', 'binary_sha256')}, manifest_sha256=document['manifest_sha256'], runs=[_compact_run(row) for row in document['runs']], confirmations=document['confirmations'], economics=_compact_economics(document['economics']),
@@ -758,9 +829,17 @@ def render_compact(summary):
     gaps = [(evidence['required_session_missing'], 'session record(s) missing'), (evidence['controller_inputs_missing'], 'required controller or provisioning input(s) missing'), (evidence['controller_inputs_corrupt'], 'required controller or provisioning input(s) not the recorded bytes'), (evidence['paths_not_inventoried'], 'path(s) could not be listed or read, so `SHA256SUMS` cannot be said to cover every raw file')]
     lines += ['- Evidence gap: %d %s.' % gap for gap in gaps if gap[0]]
     lines += [''] if any(gap[0] for gap in gaps) else []
-    lines += ['| # | Phase | Target | Rep | Hold (s) | Outcome | Offered load | Verified | Tick p95 (ns) | RTT p95 (ms) | Loss est. per-second mean peak | Loss est. peer peak (bot) | Game CPU %core | Game tx B/s/player |', '| ---: | --- | ---: | ---: | ---: | --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |']
-    for row in summary['runs']:
-        lines.append('| %d | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (row['ordinal'], row['phase'], row['target'], row['repetition'], row['hold_s'], row['outcome'] or 'pending', row['offered_load'] or 'no score', 'yes' if row['verified'] else 'no', _cell(row['ticks']['p95_work_ns']), _cell(row['peers']['rtt_p95_ms']), _cell(row['peers']['loss_estimate_peak_per_second_mean']), _peer_peak_cell(row['peers']), _cell(row['game_cpu_percent_of_one_core']), _cell(row['window_traffic']['game_tx_bytes_per_s_per_player'])))
+    if 'correction_of' in summary:
+        correction = summary['correction_of']
+        lines += [_lineage_line(dict(derived_from=correction['generation'], source_published=correction['published'], published_sums_sha256=summary['raw_evidence']['inventory_sha256'])), '']
+    if 'achieved_scope' in summary:
+        lines += [summary['achieved_scope'], '', '| # | Phase | Target | Achieved | Rep | Hold (s) | Outcome | Offered load | Verified | Tick p95 (ns) | RTT p95 (ms) | Loss est. per-second mean peak | Loss est. peer peak (bot) | Game CPU %core | Game tx B/s/player |', '| ---: | --- | ---: | ---: | ---: | ---: | --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |']
+        for row in summary['runs']:
+            lines.append('| %d | %s | %d | %s | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (row['ordinal'], row['phase'], row['target'], _achieved_cell(row['achieved_population']), row['repetition'], row['hold_s'], row['outcome'] or 'pending', row['offered_load'] or 'no score', 'yes' if row['verified'] else 'no', _cell(row['ticks']['p95_work_ns']), _cell(row['peers']['rtt_p95_ms']), _cell(row['peers']['loss_estimate_peak_per_second_mean']), _peer_peak_cell(row['peers']), _cell(row['game_cpu_percent_of_one_core']), _cell(row['window_traffic']['game_tx_bytes_per_s_per_player'])))
+    else:
+        lines += ['| # | Phase | Target | Rep | Hold (s) | Outcome | Offered load | Verified | Tick p95 (ns) | RTT p95 (ms) | Loss est. per-second mean peak | Loss est. peer peak (bot) | Game CPU %core | Game tx B/s/player |', '| ---: | --- | ---: | ---: | ---: | --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |']
+        for row in summary['runs']:
+            lines.append('| %d | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (row['ordinal'], row['phase'], row['target'], row['repetition'], row['hold_s'], row['outcome'] or 'pending', row['offered_load'] or 'no score', 'yes' if row['verified'] else 'no', _cell(row['ticks']['p95_work_ns']), _cell(row['peers']['rtt_p95_ms']), _cell(row['peers']['loss_estimate_peak_per_second_mean']), _peer_peak_cell(row['peers']), _cell(row['game_cpu_percent_of_one_core']), _cell(row['window_traffic']['game_tx_bytes_per_s_per_player'])))
     economy = summary['economics']
     limits = summary['gate_policy']
     lines += ['', '**Gates.** Fewer than %s%% of Ticks above %s ns, pooled RTT p%s strictly below %s ms, ENet loss estimate per-second mean strictly below %s, and zero game socket drops, unexpected disconnects and bot errors.' % (limits['tick_budget']['over_percent_strictly_below'], limits['tick_budget']['budget_ns'], limits['rtt_p95']['quantile_percent'], limits['rtt_p95']['limit_ms_strictly_below'], limits['enet_loss']['limit_strictly_below'])]

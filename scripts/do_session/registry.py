@@ -27,6 +27,7 @@ import manifest as manifest_mod
 import resource_ownership
 import search
 import session_clock
+import workload_plan
 
 SCHEMA_VERSION = 3     # 2 added run phases and grant bounds, 3 durable guest grants; no state directory has been deployed, so there is no migration
 DB_NAME = 'registry.sqlite3'
@@ -1146,9 +1147,9 @@ class Registry:
     def _require_legal_trial(self, session, run_id, trial, estimated_duration_s):
         """Only the one trial the frozen search allows next, with an estimate covering all of it."""
         manifest = json.loads(session['manifest_json'])
-        if manifest['session'].get('kind') != 'capacity':
-            raise Rejection('no_workload_plan', 'calibration and lifecycle smoke have no search; their workload plans belong to their own gates')
-        expected = search.derive(self.search_state(session))
+        if not workload_plan.has_workload(manifest):
+            raise Rejection('no_workload_plan', 'this session has no frozen workload plan')
+        expected = workload_plan.derive(manifest, self.search_state(session))
         legal = expected['next']
         if legal is None or not isinstance(trial, dict) or legal.run_id != run_id or legal.to_dict() != trial:
             raise Rejection('illegal_trial', 'not the legal next trial of the frozen search', status=expected['status'],
@@ -1156,6 +1157,29 @@ class Registry:
         needed = admission.trial_duration(manifest, legal)['total_s']
         if estimated_duration_s < needed:
             raise Rejection('estimate_too_short', 'the dispatch estimate must cover the whole trial', needed_s=needed)
+        if legal.ordinal == workload_plan.SMOKE_PLAN['resume_before_run'] and legal.phase == workload_plan.SMOKE_PHASE:
+            self._require_smoke_checkpoint(session)
+            resumed = self.db.execute(
+                "SELECT data_json FROM events WHERE session_id=? AND kind='resumed' ORDER BY seq DESC LIMIT 1",
+                (session['session_id'],),
+            ).fetchone()
+            if resumed is None or json.loads(resumed['data_json'])['fencing_token'] != session['fencing_token']:
+                raise Rejection('lifecycle_resume_required', 'the second lifecycle run needs an explicit resume under the current fence')
+
+    def _require_smoke_checkpoint(self, session):
+        """The first lifecycle window passed, and the controller that ran it committed that before anything interrupted it.
+
+        A takeover or a cleanup marks a run still dispatched as interrupted, and the mark outlives the outcome a later controller records from what was left.
+        That outcome stays on record, with its evidence, and it cannot open the second window.
+        """
+        first_run_id = workload_plan.smoke_trials(session['session_id'])[0].run_id
+        first = self.db.execute('SELECT run_id, outcome, evidence_ref, interrupted_at, interrupted_reason FROM runs WHERE session_id=? AND run_id=?',
+                                (session['session_id'], first_run_id)).fetchone()
+        if first is None or first['outcome'] != search.PASS or not first['evidence_ref']:
+            raise Rejection('lifecycle_checkpoint_missing', 'lifecycle resume requires the first run to have passed')
+        if first['interrupted_at'] is not None:
+            raise Rejection('lifecycle_checkpoint_missing', 'the first lifecycle run was interrupted before its verdict was committed; that verdict cannot authorize the second run',
+                            run_id=first['run_id'], interrupted_reason=first['interrupted_reason'])
 
     def _interrupt_active_runs(self, session_id, now_text, reason):
         active = self.db.execute("SELECT run_id FROM runs WHERE session_id=? AND state='dispatched'", (session_id,)).fetchall()
@@ -1292,12 +1316,23 @@ class Registry:
             raise Rejection('resume_unverified', 'resume needs every revalidation to have passed', unproven=unproven)
         if checks.get('manifest_sha256') != session['manifest_sha256']:
             raise Rejection('manifest_conflict', 'resume names a different manifest')
-        expected = search.derive(self.search_state(session))
+        manifest = json.loads(session['manifest_json'])
+        if not workload_plan.has_workload(manifest):
+            raise Rejection('no_workload_plan', 'this session has no frozen workload plan')
+        expected = workload_plan.derive(manifest, self.search_state(session))
         if expected['next'] is None:
             raise Rejection('no_untouched_work', 'no run can be established from the evidence on record',
                             status=expected['status'], detail=expected['detail'])
         if checks.get('next_run_id') != expected['next'].run_id:
             raise Rejection('illegal_trial', 'resume names work the frozen search does not allow next', legal_run_id=expected['next'].run_id)
+        if manifest['session']['kind'] == workload_plan.LIFECYCLE_SMOKE:
+            if expected['next'].ordinal != workload_plan.SMOKE_PLAN['resume_before_run']:
+                raise Rejection('lifecycle_checkpoint_missing', 'lifecycle resume requires the first run to have passed')
+            self._require_smoke_checkpoint(session)
+            # One eligible resume. A lost acknowledgment replays it under its own request id, before this body runs; anything else is a second resume.
+            earlier = self.db.execute("SELECT data_json FROM events WHERE session_id=? AND kind='resumed' ORDER BY seq LIMIT 1", (session['session_id'],)).fetchone()
+            if earlier is not None:
+                raise Rejection('lifecycle_resume_consumed', 'this lifecycle smoke already used its one resume', fencing_token=json.loads(earlier['data_json']).get('fencing_token'))
 
     # ---- collection and independent outcome fields -------------------------------------------
 

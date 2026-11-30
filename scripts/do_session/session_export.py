@@ -3,7 +3,8 @@
 
     session_export.py export          --session-dir D [--registry-command C]   a new generation, with the registry's word on cleanup when it can be read
     session_export.py verify          --session-dir D [--generation G]         every recorded hash against the disk
-    session_export.py reproduce       --session-dir D [--generation G]         every report again from the same retained inputs, byte for byte
+    session_export.py reproduce       --session-dir D [--generation G]         every report again from the same retained inputs, byte for byte, in the format that generation was written in
+    session_export.py rerender        --session-dir D --from-generation G      a new generation rendering G's retained evidence and inputs in the current report format, with its lineage; G stays as it is
     session_export.py prepare-publication  --session-dir D [--generation G] --now T [--docs-root R] [--repository P]   the text only, past the guard, into the repository's docs directory on this machine. That is placement, not publication
     session_export.py record-publication   --session-dir D --generation G --reference U --summary-sha256 S --operator O --now T   what the operator committed and pushed, in their name and at its commit
     session_export.py record-journal  --session-dir D --generation G --url U --summary-sha256 S --now T           what the operator mirrored by hand
@@ -18,6 +19,7 @@ and ``export/gen-NNNN/`` for each export. A generation is written whole under an
     export/gen-NNNN/journals/          the exact bytes of each append-only journal as hashed here, since the journal itself goes on growing
     export/gen-NNNN/session-report.json, REPORT.md    the private reports
     export/gen-NNNN/published/         the only text that may leave the laptop. Absent when the guard refused it
+    export/gen-NNNN/lineage.json       only in a re-rendered generation: the generation it renders again and the hashes of that one's published text
 
 Evidence is ``complete`` only when every role the durable records say was meant for a host has a seal that holds up, every file it lists verified, and every file its plan and the frozen schema require among them, with the controller's own inputs for each run, what readiness pinned by hash and the session's own records present, and when every path under the session could be listed and read. Anything else says what it is:
 ``corrupt`` over ``missing`` over ``partial``. Each is independent of what was measured and of whether the resources are gone. This module deletes nothing, extends nothing and holds nothing up: cleanup is requested whatever happens here, and the watchdog deletes by C regardless.
@@ -26,6 +28,7 @@ Pure over retained files, except that ``export`` asks a registry for its status 
 """
 import argparse
 import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -47,8 +50,12 @@ import measurement_window as mw
 import registry_client
 import run_plan
 import session_report
+import workload_plan
 
 INVENTORY_SCHEMA = 'omega.do-session.evidence-inventory/2'
+SMOKE_EVIDENCE_SCHEMA = 'omega.do-session.lifecycle-smoke-evidence/1'
+LINEAGE_FILE = 'lineage.json'
+LINEAGE_SCHEMA = 'omega.do-session.generation-lineage/1'
 INVOICE_SCHEMA = 'omega.do-session.invoice-fact/1'
 EXPORT_DIR = 'export'
 GENERATION_NAME = 'gen-%04d'
@@ -87,16 +94,17 @@ def _partial_attempts(path):
     """A file's retained attempts: the current ``.partial`` and each earlier one set aside. A later transfer never overwrites an earlier one."""
     try:
         return sorted(item for item in path.parent.iterdir() if item.name == path.name + PARTIAL_MARK or item.name.startswith(path.name + PARTIAL_MARK + '.'))
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return []
 
 
 def file_status(path, digest):
     """A retained ``.partial`` is never promoted, so with only that a file is not verified. Bad bytes say corrupt, and no bytes say missing."""
     try:
-        if path.exists():
+        try:
             return 'verified' if sha256_path(path) == digest else 'corrupt'
-        return 'corrupt' if any(sha256_path(item) != digest for item in _partial_attempts(path)) else 'missing'
+        except FileNotFoundError:
+            return 'corrupt' if any(sha256_path(item) != digest for item in _partial_attempts(path)) else 'missing'
     except OSError:
         return 'unreadable'
 
@@ -130,13 +138,15 @@ def role_inventory(run_dir, run_id, role, session_id=None, manifest_sha256=None,
     base = dict(run_id=run_id, role=role, required_absent=[], partial_retained=partial, problems=[])
     seal_path = target / guest_runner.SEAL
     try:
-        if not seal_path.exists():
+        try:
+            data = seal_path.read_bytes()
+        except FileNotFoundError:
             # A seal that failed its hash on the way back is kept apart, and a sealed role with corrupt bytes on record is not merely absent.
             damaged = any((run_dir / capacity_scorer.CORRUPT_EVIDENCE_DIR / role).glob(guest_runner.SEAL + '.*'))
             word = 'corrupt' if damaged else 'missing'
             return dict(base, status=word, files=[dict(path=guest_runner.SEAL, status=word)], required_absent=required)
-        seal = json.loads(seal_path.read_text())
-        digest = sha256_path(seal_path)
+        seal = json.loads(data.decode('utf-8'))
+        digest = hashlib.sha256(data).hexdigest()
     except READ_FAILURES as error:
         return dict(base, status='corrupt', files=[dict(path=guest_runner.SEAL, status='unreadable', reason=type(error).__name__)], required_absent=required)
     listed = capacity_scorer.seal_inventory(seal, run_id, role)
@@ -245,9 +255,12 @@ def _file_kind(relative):
 def _exists(path):
     """Whether a name is there. A disk that will not say keeps it from reading as gone: only a real absence is one."""
     try:
-        return pathlib.Path(path).exists()
+        pathlib.Path(path).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
     except OSError:
-        return True
+        pass
+    return True
 
 
 def _execution_records(run_dir):
@@ -731,13 +744,16 @@ def _retain_run_summaries(session_dir, capacity, role_entries, generation, sensi
     return problems
 
 
-def _reports(session_dir, generation, inventory_document, snapshot, capacity, invoices, publication, sensitive):
-    """Every derived file of one generation, from its inputs alone. ``reproduce`` calls exactly this."""
-    document = session_report.scrub(session_report.build(session_dir, inventory_document, snapshot, capacity, invoices, publication), sensitive)
+def _reports(session_dir, generation, inventory_document, snapshot, capacity, invoices, publication, sensitive, report_format=session_report.CURRENT_FORMAT, lineage=None):
+    """Every derived file of one generation, from its inputs alone. ``reproduce`` calls exactly this, in the report format the generation was written in.
+
+    A re-rendered generation's published inventory names the journal copies of the generation it came from, so it is that generation's ``SHA256SUMS``, byte for byte.
+    """
+    document = session_report.scrub(session_report.build(session_dir, inventory_document, snapshot, capacity, invoices, publication, report_format, lineage), sensitive)
     if manifest_mod.scan_for_secrets(document):
         raise ValueError('the report held a credential value after scrubbing, and was not written')
     derived = {REPORT_JSON: session_report.canonical(document).encode('utf-8'), REPORT_MD: session_report.render(document).encode('utf-8')}
-    sums = published_sums(inventory_document['files'], generation).encode('utf-8')
+    sums = published_sums(inventory_document['files'], (lineage or {}).get('sums_generation') or generation).encode('utf-8')
     summary = session_report.compact(document, evidence_publication.sha256_bytes(sums), inventory_document['file_count'], inventory_document['total_bytes'])
     text = {'summary.json': session_report.canonical(summary).encode('utf-8'), 'summary.md': session_report.render_compact(summary).encode('utf-8'), 'SHA256SUMS': sums}
     refused = evidence_publication.guard_problems(text, sensitive)
@@ -772,6 +788,8 @@ def export_session(session_dir, client=None, runs=None, token=ANY_TOKEN, never_c
         problems.append('the manifest does not hold up: ' + cleanup_provider.redact(error))
     if manifest is None:
         return _manifest_gone(session_dir, problems, runs, failpoint)
+    if manifest['session'].get('kind') == 'lifecycle_smoke':
+        return Exported('partial', problems=['lifecycle smoke uses its private run evidence, not the capacity export'])
     session_id = manifest['session']['id']
     snapshot = registry_snapshot(client, session_id)
     status = snapshot.get('status') if isinstance(snapshot.get('status'), dict) else None
@@ -801,6 +819,108 @@ def export_session(session_dir, client=None, runs=None, token=ANY_TOKEN, never_c
         problems += _retain_run_summaries(session_dir, capacity, entries, generation, sensitive, controller['by_run'])
     document = inventory(session_dir, runs, entries, manifest, sha, problems, controller)
     return _write_generation(session_dir, document, snapshot, capacity, _load_invoices(session_dir), evidence_publication.publication_status(session_dir), manifest, sensitive, failpoint, generation)
+
+
+def _decision_problem(session_dir, run_id, record):
+    """Why the committed decision of one smoke run is not held by the file its evidence reference names, or None."""
+    reference = (record or {}).get('evidence_ref')
+    if not isinstance(reference, str) or '#sha256:' not in reference:
+        return 'missing', 'run %s has no committed decision with a hash' % run_id
+    relative, digest = reference.split('#sha256:', 1)
+    pure = pathlib.PurePosixPath(relative)
+    if pure.is_absolute() or '..' in pure.parts or pure.parts[:2] != ('runs', run_id):
+        return 'corrupt', 'run %s names a decision outside its own directory' % run_id
+    try:
+        actual = sha256_path(pathlib.Path(session_dir) / relative)
+    except FileNotFoundError:
+        return 'missing', '%s is gone, and run %s was decided on it' % (relative, run_id)
+    except OSError as error:
+        return 'partial', '%s could not be read: %s' % (relative, type(error).__name__)
+    if actual != digest:
+        return 'corrupt', '%s is not the decision the registry committed' % relative
+    return None
+
+
+def _journal_outcomes(session_dir):
+    """The search journal's mirror of each committed outcome, for a check run with no registry to ask."""
+    found = {}
+    try:
+        lines = (pathlib.Path(session_dir) / do_session.JOURNAL).read_text().splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get('kind') == 'outcome' and isinstance(row.get('run_id'), str):
+            found.setdefault(row['run_id'], dict(run_id=row['run_id'], outcome=row.get('outcome'), evidence_ref=row.get('evidence_ref')))
+    return found
+
+
+def smoke_evidence(session_dir, records=None, snapshot=None, token=ANY_TOKEN, never_created=()):
+    """Whether a lifecycle smoke's private evidence is whole. Read-only, and never a capacity export: nothing is written here, and nothing here can establish capacity.
+
+    ``complete`` needs both frozen windows dispatched, and for each of them both roles sealed with every file their seal, plan and frozen schema require verified, the controller's
+    own inputs and seal receipts held to what they record, a window proof and score wherever the frozen schema has the controller keep one, and the decision the registry committed
+    still in the file it names. The session's own records must be there, and every path under the session must be listed and read. Anything else says what it is, ``corrupt``
+    over ``missing`` over ``partial``, and a smoke that stopped after its first window is ``partial`` however whole that window is. ``records`` are the registry's run records; with
+    none the search journal's mirror stands in. ``snapshot`` is what the registry said, as ``registry_snapshot`` keeps it.
+    """
+    session_dir = pathlib.Path(session_dir)
+    problems, worst = [], 'complete'
+
+    def note(status, problem):
+        nonlocal worst
+        worst = _worse(worst, status)
+        problems.append(problem)
+    try:
+        manifest, sha, _, _ = do_session.load_session(session_dir)
+    except (manifest_mod.ManifestError, *READ_FAILURES) as error:
+        return dict(schema=SMOKE_EVIDENCE_SCHEMA, status='corrupt', problems=['the manifest does not hold up: ' + cleanup_provider.redact(error)])
+    session_id = manifest['session']['id']
+    if manifest['session'].get('kind') != workload_plan.LIFECYCLE_SMOKE or not workload_plan.has_workload(manifest):
+        return dict(schema=SMOKE_EVIDENCE_SCHEMA, session_id=session_id, status='partial', problems=['this is not a lifecycle smoke with the frozen two-run plan'])
+    by_run = {item['run_id']: item for item in (records if records is not None else _journal_outcomes(session_dir).values()) if isinstance(item, dict) and item.get('run_id')}
+    expected = [trial.run_id for trial in workload_plan.smoke_trials(session_id)]
+    runs = _dispatched_runs(session_dir, list(by_run))
+    for run_id in runs:
+        if run_id not in expected:
+            note('corrupt', 'run %s is outside the frozen smoke plan' % run_id)
+    for run_id in expected:
+        if run_id not in runs:
+            note('partial', 'run %s of the frozen smoke plan was never dispatched' % run_id)
+    entries, gone = role_entries(session_dir, runs, manifest, sha, token, never_created, snapshot)
+    for problem in gone:
+        note('missing', problem)
+    controller = controller_inputs(session_dir, entries, runs, manifest, snapshot, sha)
+    document = inventory(session_dir, runs, entries, manifest, sha, [], controller)
+    worst = _worse(worst, document['status'])
+    problems += document['problems']
+    frozen = _frozen_controller_files(manifest)
+    by_role = {(entry['run_id'], entry['role']): entry for entry in entries}
+    for run_id in (item for item in expected if item in runs):
+        run_dir = session_dir / 'runs' / run_id
+        for role in ROLES:
+            entry = by_role.get((run_id, role))
+            if entry is None:
+                note('missing', 'run %s %s is not on record as sent to its host' % (run_id, role))
+            elif entry['status'] != 'verified':
+                note(entry['status'] if entry['status'] in ('corrupt', 'missing') else 'partial', 'run %s %s is %s' % (run_id, role, entry['status']))
+        required = ['execution.json'] + (['window-proof.json', capacity_scorer.SCORE_FILE] if 'window-proof.json' in frozen else [])
+        for name in required:
+            if not _exists(run_dir / name):
+                note('missing', 'runs/%s/%s is missing, and a smoke window is not whole without it' % (run_id, name))
+        if run_id not in by_run or by_run[run_id].get('outcome') is None:
+            note('partial', 'run %s has no committed outcome' % run_id)
+            continue
+        wrong = _decision_problem(session_dir, run_id, by_run[run_id])
+        if wrong:
+            note(*wrong)
+    roles = [dict(run_id=entry['run_id'], role=entry['role'], status=entry['status'], files=len(entry.get('files') or ()), required_absent=list(entry.get('required_absent') or ())) for entry in entries]
+    return dict(schema=SMOKE_EVIDENCE_SCHEMA, session_id=session_id, manifest_sha256=sha, status=worst, problems=sorted(set(problems)), runs=runs, roles=roles,
+                outcomes={run_id: by_run[run_id].get('outcome') for run_id in runs if run_id in by_run}, file_count=document['file_count'], total_bytes=document['total_bytes'],
+                sums_sha256=document['sums_sha256'], capacity_claim=None, statement='Lifecycle smoke evidence. It establishes lifecycle behavior only and no capacity.')
 
 
 def _manifest_gone(session_dir, problems, runs, failpoint):
@@ -908,8 +1028,9 @@ def reproduce(session_dir, generation=None):
     snapshot, invoices, publication = _read_json(top / INPUTS / 'registry.json'), _read_json(top / INPUTS / 'invoices.json'), _read_json(top / INPUTS / 'publication.json')
     sensitive = evidence_publication.sensitive_values(session_dir, manifest, snapshot)
     source = {key: value for key, value in document.items() if key not in ('publication_refused', 'report_refused')}
+    lineage = _read_json(top / LINEAGE_FILE) if _exists(top / LINEAGE_FILE) else None
     try:
-        derived, _ = _reports(session_dir, generation, source, snapshot, capacity, invoices, publication, sensitive)
+        derived, _ = _reports(session_dir, generation, source, snapshot, capacity, invoices, publication, sensitive, report_format_of(top), lineage)
     except READ_FAILURES + (AttributeError,) as error:
         return ['the reports cannot be rebuilt from what is here: ' + type(error).__name__]
     different = []
@@ -920,6 +1041,64 @@ def reproduce(session_dir, generation=None):
         except OSError:
             different.append(name)
     return different
+
+
+def report_format_of(top):
+    """The report format a generation was written in, from the schema its own private report names. One whose report is gone or unknown is held to the current format, and so differs."""
+    document = _read_json(pathlib.Path(top) / REPORT_JSON)
+    schema = document.get('schema') if isinstance(document, dict) else None
+    return next((number for number, name in session_report.REPORT_SCHEMAS.items() if name == schema), session_report.CURRENT_FORMAT)
+
+
+def rerender(session_dir, source_generation):
+    """A new generation that renders an older one's retained evidence and inputs in the current report format. Additive, like every export: the source stays exactly as it was.
+
+    Nothing is measured, collected or asked again. The new generation holds the source's inventory, ``SHA256SUMS`` and inputs byte for byte, a ``lineage.json`` naming the source
+    and the hashes of its published text, and the reports in the current format. Its published ``SHA256SUMS`` is the source's own. It is refused, and nothing is written, unless the
+    source still verifies against the disk, still reproduces in its own format, was written in an older format and had its text pass the guard.
+    """
+    session_dir = pathlib.Path(session_dir)
+    source = session_dir / EXPORT_DIR / source_generation
+    document = _read_json(source / INVENTORY_FILE)
+    capacity = _read_json(source / INPUTS / 'capacity.json')
+    if not isinstance(document, dict) or not isinstance(capacity, dict):
+        raise ValueError('%s holds no inventory and search to render' % source_generation)
+    if document.get('report_refused') or document.get('publication_refused') or not all(_exists(source / PUBLISHED / name) for name in evidence_publication.PUBLISHED_FILES):
+        raise ValueError('%s published no text, so there is nothing to correct' % source_generation)
+    if report_format_of(source) >= session_report.CURRENT_FORMAT:
+        raise ValueError('%s is already in the current report format' % source_generation)
+    problems = verify(session_dir, source_generation)
+    if problems:
+        raise ValueError('%s no longer verifies against the disk: %s' % (source_generation, '; '.join(problems[:5])))
+    different = reproduce(session_dir, source_generation)
+    if different:
+        raise ValueError('%s does not reproduce in its own format: %s' % (source_generation, ', '.join(different[:5])))
+    manifest, _, _, _ = do_session.load_session(session_dir)
+    snapshot, invoices, publication = (_read_json(source / INPUTS / name) for name in ('registry.json', 'invoices.json', 'publication.json'))
+    earlier = _read_json(source / LINEAGE_FILE) if _exists(source / LINEAGE_FILE) else {}
+    published = {name: sha256_path(source / PUBLISHED / name) for name in evidence_publication.PUBLISHED_FILES}
+    lineage = dict(schema=LINEAGE_SCHEMA, derived_from=source_generation, sums_generation=(earlier or {}).get('sums_generation') or source_generation, source_inventory_sha256=sha256_path(source / INVENTORY_FILE),
+                   source_report_format=report_format_of(source), report_format=session_report.CURRENT_FORMAT, source_published=published, published_sums_sha256=published['SHA256SUMS'],
+                   reason='report format %d adds each run\'s proof-backed achieved population, apart from its target and offered load' % session_report.CURRENT_FORMAT)
+    sensitive = evidence_publication.sensitive_values(session_dir, manifest, snapshot)
+    derived, refused = _reports(session_dir, None, document, snapshot, capacity, invoices, publication, sensitive, session_report.CURRENT_FORMAT, lineage)
+    if refused:
+        raise ValueError('the re-rendered text did not pass the guard: ' + '; '.join(refused[:5]))
+    if derived.get(PUBLISHED + '/SHA256SUMS') != (source / PUBLISHED / 'SHA256SUMS').read_bytes():
+        raise ValueError('the re-rendered inventory is not the source\'s published SHA256SUMS')
+    generation = _next_generation(session_dir)
+    root = session_dir / EXPORT_DIR
+    top = pathlib.Path(tempfile.mkdtemp(prefix=generation + do_session.WRITING, dir=str(root)))
+    for name in (INVENTORY_FILE, SUMS_FILE) + tuple(INPUTS + '/' + item.name for item in sorted((source / INPUTS).iterdir())):
+        _sealed_write(top, name, (source / name).read_bytes())
+    _sealed_write(top, LINEAGE_FILE, session_report.canonical(lineage).encode('utf-8'))
+    for name, data in derived.items():
+        _sealed_write(top, name, data)
+    _sync_tree(top)
+    os.rename(str(top), str(root / generation))
+    do_session._fsync_directory(root)
+    ref = '%s/%s/%s#sha256:%s' % (EXPORT_DIR, generation, INVENTORY_FILE, sha256_path(root / generation / INVENTORY_FILE))
+    return Exported(document['status'], generation, ref, list(document.get('problems') or ()), [])
 
 
 def record_invoice(session_dir, period, amount_usd, source, now):
@@ -966,6 +1145,12 @@ def cmd_reproduce(args):
     return 0 if not different else 2
 
 
+def cmd_rerender(args):
+    result = rerender(args.session_dir, args.from_generation)
+    print(json.dumps(dataclasses.asdict(result), indent=2, sort_keys=True))
+    return 0
+
+
 def cmd_publish(args):
     session_dir = pathlib.Path(args.session_dir)
     generation = args.generation or latest_generation(session_dir)
@@ -1004,6 +1189,7 @@ def build_parser():
     command('export', cmd_export).add_argument('--registry-command')
     command('verify', cmd_verify).add_argument('--generation')
     command('reproduce', cmd_reproduce).add_argument('--generation')
+    command('rerender', cmd_rerender).add_argument('--from-generation', required=True)
     publish = command('prepare-publication', cmd_publish)
     publish.add_argument('--generation')
     publish.add_argument('--now', required=True)

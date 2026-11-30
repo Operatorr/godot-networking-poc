@@ -32,6 +32,7 @@ import math
 import manifest as manifest_mod
 import search
 import session_clock
+import workload_plan
 
 ADMITTED = 'admitted'
 REJECTED = 'rejected'
@@ -179,7 +180,7 @@ def _check_health(infra_health, sha, reasons):
 
 
 def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create', t0=None,
-          resume_requested=False, current_limits=None):
+          resume_requested=False, current_limits=None, checkpoint_passed=False):
     """Evaluate admission for the legal remaining work.
 
     ``phase`` is 'pre_create', 'provisioning' (t0 recorded but readiness not proven), or
@@ -188,6 +189,11 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
     bound until explicit readiness evidence establishes that setup is complete.
     ``current_limits`` lets a caller prove the limits in force are the manifest's; any
     difference is a changed contract and rejects.
+
+    A lifecycle smoke reserves its interruption and revalidation checkpoint only while it is still
+    ahead: the remaining path holds the run that needs the explicit resume, and neither this
+    admission (``resume_requested``) nor an earlier one (``checkpoint_passed``) comes after it.
+    Once the checkpoint is behind, ``elapsed`` already holds the time it took.
     """
     reasons = []
     evaluated_at = parse_utc(now)
@@ -196,7 +202,7 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
     except manifest_mod.ManifestError as error:
         return Admission(REJECTED, error.reasons, evaluated_at.isoformat(), recorded_sha256,
                          {}, {}, {}, None)
-    if manifest['session']['kind'] != 'capacity':
+    if not workload_plan.has_workload(manifest):
         reasons.append('capacity search is unavailable for ' + str(manifest['session']['kind']) +
                        ': calibration and lifecycle smoke require separate bounded workload plans')
     if current_limits is not None and current_limits != manifest.get('limits'):
@@ -208,7 +214,7 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
     for term in manifest_mod.TIMING_TERMS:
         if term not in timing:
             reasons.append('timing basis absent for ' + term)
-    derived = search.derive(state)
+    derived = workload_plan.derive(manifest, state)
     search_view = dict(status=derived['status'], detail=derived['detail'], candidate=derived['candidate'],
                        bracket=derived['bracket'], counts=derived['counts'], result=derived['result'],
                        condition_id=state.condition_id, trials_recorded=state.trial_ids())
@@ -252,13 +258,19 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
         pre_workload = dict(create_bootstrap_s=timing['create_bootstrap_s']['seconds'],
                             readiness_access_s=timing['readiness_access_s']['seconds'])
 
-    paths = search.legal_paths(state)
+    paths = workload_plan.legal_paths(manifest, state, derived)
     costed = [path_cost(manifest, p) for p in paths]
     maximal = max(costed, key=lambda c: c['total_s'])
     next_only = path_cost(manifest, [derived['next']])
     # Workloads and recovery may run until the deadline tick; the read-only ownership preparation before it costs them nothing.
     tail = dict(collection_export_s=timing['collection_export_s']['seconds'], evidence_recovery_grace_s=grace_s,
                 delete_issue_margin_s=session_clock.DELETE_ISSUE_MARGIN_S)
+    checkpoint_term = ''
+    smoke = manifest['session']['kind'] == workload_plan.LIFECYCLE_SMOKE
+    outstanding = smoke and workload_plan.checkpoint_ahead(paths) and not (resume_requested or checkpoint_passed)
+    if outstanding:
+        tail['lifecycle_checkpoint_s'] = workload_plan.SMOKE_CHECKPOINT_S
+        checkpoint_term = ' + lifecycle_checkpoint'
     required_s = elapsed_s + sum(pre_workload.values()) + maximal['total_s'] + sum(tail.values())
     next_only_required_s = elapsed_s + sum(pre_workload.values()) + next_only['total_s'] + sum(tail.values())
     slack_s = workload_deadline_c_s - required_s
@@ -270,13 +282,14 @@ def admit(manifest, recorded_sha256, state, now, infra_health, phase='pre_create
                           scored_hold_s=maximal['scored_hold_s'], run_ids=maximal['run_ids'],
                           trials=maximal['trials']),
         tail_terms=tail, max_session_duration_s=cap_s, teardown_reserve_s=reserve_s,
+        **(dict(lifecycle_checkpoint_outstanding=outstanding) if smoke else {}),
         workload_deadline_c_s=workload_deadline_c_s, required_before_c_s=required_s, slack_s=slack_s,
         next_trial_only_required_s=next_only_required_s,
         next_trial_only_fits=next_only_required_s <= workload_deadline_c_s,
         timing_basis={k: dict(v) for k, v in timing.items()},
         formula='elapsed + pre_workload + max_over_legal_paths(sum(readiness_bound(N) + warmup + hold + '
                 'reset + finalization + per_trial_export + dispatch_launch_window)) + collection_export + '
-                'recovery_grace + delete_issue_margin <= cap - reserve')
+                'recovery_grace + delete_issue_margin' + checkpoint_term + ' <= cap - reserve')
     if slack_s < 0:
         reasons.append('maximal legal remaining path needs %.1f s before C=%.1f s; short by %.1f s. '
                        'No deadline extension: freeze a smaller explicitly authorized scope or stop with a '

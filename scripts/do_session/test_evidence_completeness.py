@@ -371,7 +371,8 @@ class Traversal(unittest.TestCase):
     @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root reads through chmod 0')
     def test_an_unreadable_part_of_any_tree_costs_that_part_and_nothing_raises(self):
         sim, run = confirmed(self)
-        for relative in ('runs/%s/game/telemetry' % run, 'runs/%s/game' % run, 'runs/%s' % run, 'runs', 'provisioning', 'execution', 'admissions'):
+        game = 'runs/%s/game' % run
+        for relative in (game + '/telemetry', game, 'runs/%s' % run, 'runs', 'provisioning', 'execution', 'admissions'):
             with self.subTest(relative):
                 path = sim.root / relative
                 path.chmod(0)
@@ -381,7 +382,12 @@ class Traversal(unittest.TestCase):
                     path.chmod(0o755)
                 self.assertNotEqual(exported.status, 'complete')
                 self.assertTrue(exported.problems)
-                self.assertIn(relative, [item['path'] for item in sim.document(exported.generation)['not_inventoried']])
+                inventory = sim.document(exported.generation)
+                self.assertIn(relative, [item['path'] for item in inventory['not_inventoried']])
+                if relative in (game + '/telemetry', game):
+                    entry = next(item for item in inventory['roles'] if item['run_id'] == run and item['role'] == 'game')
+                    self.assertEqual(entry['status'], 'corrupt')
+                    self.assertIn('unreadable', {item['status'] for item in entry['not_verified']})
                 report = sim.generation(exported.generation) / se.REPORT_JSON
                 if report.exists():     # a tree this broken may cost the report too, and the inventory says so
                     self.assertFalse(json.loads(report.read_text())['establishes'])
@@ -994,7 +1000,7 @@ class PeerPeak(unittest.TestCase):
         run = sim.records()[0]['run_id']
         score = json.loads((sim.run_dir(run) / 'score.json').read_text())['gates']['enet_loss']
         self.assertEqual(sim.records()[0]['outcome'], 'PASS')
-        expected = round(score['peer_peak']['ratio']['approximate'], 6)
+        expected = score['peer_peak']['ratio']['approximate']
         self.assertGreater(expected, 0.19)
         report = sim.document('gen-0001', se.REPORT_JSON)['runs'][0]['diagnostics']['peers']
         published = sim.document('gen-0001', 'published/summary.json')['runs'][0]['peers']

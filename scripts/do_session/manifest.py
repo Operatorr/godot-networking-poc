@@ -15,6 +15,8 @@ import hashlib
 import json
 import re
 
+import workload_plan
+
 MANIFEST_SCHEMA = 'omega.do-session.manifest/1'
 PROVIDER = 'digitalocean'
 REGION = 'sgp1'
@@ -254,6 +256,15 @@ def _validate_workload(workload, reasons):
         reasons.append('workload.min_configured_players must cover the whole admitted search (>= 500)')
 
 
+def _validate_lifecycle_plan(document, kind, reasons):
+    if 'lifecycle_plan' not in document:
+        return
+    if kind != workload_plan.LIFECYCLE_SMOKE:
+        reasons.append('only a lifecycle smoke session may declare a lifecycle_plan')
+    elif document['lifecycle_plan'] != workload_plan.SMOKE_PLAN:
+        reasons.append('lifecycle_plan must match the supported two-run smoke plan')
+
+
 def _validate_timing(timing, kind, reasons):
     """Every term needs a numeric bound and a defensible basis; capacity needs calibration."""
     for term in TIMING_TERMS:
@@ -422,6 +433,7 @@ def freeze_manifest(conditions, preflight, frozen_at):
 
     _validate_source(conditions['source'], reasons)
     _validate_workload(conditions['workload'], reasons)
+    _validate_lifecycle_plan(conditions, kind, reasons)
     telemetry = _get(conditions, 'telemetry_schema', reasons) or {}
     if not telemetry.get('id') or not SHA256_RE.match(str(telemetry.get('sha256', ''))):
         reasons.append('telemetry_schema needs id and sha256 of the frozen measurement schema')
@@ -484,6 +496,8 @@ def freeze_manifest(conditions, preflight, frozen_at):
         preflight_summary=dict(observed_at=observed_at.isoformat(), project_id=PROJECT_ID,
                                droplet_limit=account['droplet_limit'], droplet_count=account['droplet_count']),
     )
+    if 'lifecycle_plan' in conditions:
+        manifest['lifecycle_plan'] = dict(conditions['lifecycle_plan'])
     return manifest, manifest_sha256(manifest)
 
 
@@ -504,6 +518,7 @@ def verify_manifest(manifest, expected_sha256):
         raise ManifestError(reasons)
     _validate_source(manifest['source'], reasons)
     _validate_workload(manifest['workload'], reasons)
+    _validate_lifecycle_plan(manifest, manifest['session'].get('kind'), reasons)
     _validate_credentials(manifest['credentials'], reasons)
     _validate_limits(manifest['limits'], reasons)
     _validate_timing(manifest['timing_basis'], manifest['session'].get('kind'), reasons)

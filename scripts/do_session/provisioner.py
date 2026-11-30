@@ -44,6 +44,7 @@ import search
 import session_access
 import session_clock
 import ssh_access
+import workload_plan
 
 ROLES = ('game', 'bot')
 AGENT_SOURCE = pathlib.Path(__file__).with_name('guest_agent.py')
@@ -352,7 +353,7 @@ class Provisioner:
 
     def _require_admitted(self, health):
         """A capacity session must fit its whole search. Others carry no search yet, so setup and teardown must fit."""
-        if self.manifest['session']['kind'] == 'capacity':
+        if workload_plan.has_workload(self.manifest):
             verdict = admission.admit(self.manifest, self.sha, search.SearchState(self.session_id), session_clock.iso(self.wall()), health)
             reasons, decision = verdict.reasons, verdict.decision
             admitted = verdict.admitted
