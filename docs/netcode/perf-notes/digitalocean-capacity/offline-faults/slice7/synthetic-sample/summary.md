@@ -33,6 +33,6 @@ Achieved is how many players the window proof shows authenticated in every Tick 
 
 **Cost.** Nominal game tier $7.0/month, 4.286 confirmed players per monthly game-host dollar. Both-host session estimate, not an invoice: 0.09375 USD over 2090.0 s. Admission reserved 0.51889 USD. Management host $6.0/month, disclosed separately and in none of these. No provider invoice is on record. Nothing in this report is an invoice.
 
-**Raw evidence.** Raw evidence is never published. The author keeps it privately on one laptop disk (a single copy, by accepted risk) indefinitely, and it is available on request, verifiable against this SHA256 inventory. If that disk is lost, these hashes point at evidence that no longer exists. Inventory: `SHA256SUMS` (sha256 `ef1de678c7ce3c177983a9075fe1d088c9b677ca0b1bba9a31b3ed3804aeb251`, 292 files, 21632642 bytes).
+**Raw evidence.** Raw evidence is never published. The author keeps it privately on one laptop disk (a single copy, by accepted risk) indefinitely, and it is available on request, verifiable against this SHA256 inventory. If that disk is lost, these hashes point at evidence that no longer exists. Inventory: `SHA256SUMS` (sha256 `3894b0774082ace90884244254de0105061f9401bd22c3a30143958c10b85b35`, 292 files, 21632642 bytes).
 
 CPU, memory, gaps, bandwidth and cost are diagnostics and add no gate. ENet loss is a smoothed estimate, not a measured fraction of datagrams dropped.

@@ -1298,7 +1298,7 @@ class AchievedPopulation(unittest.TestCase):
     def test_both_report_formats_carry_achieved_apart_from_target_and_offered_load(self):
         sim, _ = confirmed_session(self)
         summary = sim.document('gen-0001', 'published/summary.json')
-        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMAS[2])
+        self.assertEqual(summary['schema'], 'omega.do-session.published-summary/1')
         for row in summary['runs']:
             self.assertIn(row['achieved_population']['players'], (row['target'], None))
             self.assertIn('offered_load', row)
@@ -1331,7 +1331,7 @@ class FormatCompatibilityAndLineage(unittest.TestCase):
         sim, _ = format_one_session(self)
         self.assertEqual(sim.document('gen-0001', se.REPORT_JSON)['schema'], sr.REPORT_SCHEMAS[1])
         summary = sim.document('gen-0001', 'published/summary.json')
-        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMAS[1])
+        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMA)
         self.assertNotIn('achieved_population', summary['runs'][0])
         self.assertNotIn('Achieved', (sim.generation('gen-0001') / 'published' / 'summary.md').read_text())
         self.assertEqual(se.reproduce(sim.root, 'gen-0001'), [])
@@ -1352,7 +1352,7 @@ class FormatCompatibilityAndLineage(unittest.TestCase):
         self.assertEqual((lineage['derived_from'], lineage['sums_generation'], lineage['source_report_format'], lineage['report_format']), ('gen-0001', 'gen-0001', 1, 2))
         self.assertEqual(lineage['source_published']['summary.md'], sha((source / 'published' / 'summary.md').read_bytes()))
         summary = sim.document('gen-0002', 'published/summary.json')
-        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMAS[2])
+        self.assertEqual(summary['schema'], sr.COMPACT_SCHEMA)
         self.assertEqual(summary['correction_of']['generation'], 'gen-0001')
         self.assertEqual(summary['raw_evidence']['inventory_sha256'], sha((source / 'published' / 'SHA256SUMS').read_bytes()))
         old = sim.document('gen-0001', 'published/summary.json')

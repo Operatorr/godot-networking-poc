@@ -26,10 +26,10 @@ import session_clock
 
 # Format 2 adds each run's proof-backed achieved population and, for a re-rendered generation, its lineage. Format 1 stays renderable, so every older generation still reproduces byte for byte.
 REPORT_SCHEMAS = {1: 'omega.do-session.session-report/1', 2: 'omega.do-session.session-report/2'}
-COMPACT_SCHEMAS = {1: 'omega.do-session.published-summary/1', 2: 'omega.do-session.published-summary/2'}
 CURRENT_FORMAT = 2
 REPORT_SCHEMA = REPORT_SCHEMAS[CURRENT_FORMAT]
-COMPACT_SCHEMA = COMPACT_SCHEMAS[CURRENT_FORMAT]
+# Optional fields extend the public schema without changing the version existing readers expect.
+COMPACT_SCHEMA = 'omega.do-session.published-summary/1'
 RUN_SUMMARY_SCHEMA = 'omega.do-session.run-summary/1'
 ACHIEVED_SCOPE = ('Achieved is how many players the window proof shows authenticated in every Tick of the scored window. It is unknown wherever the proof is not complete '
                   'or the run\'s evidence is not verified. Target is what the trial requested, and offered load is the scorer\'s verdict on whether the bots sent what they were scheduled to send.')
@@ -805,14 +805,13 @@ def compact(document, sums_sha256, raw_files, raw_bytes):
     measurement, evidence, cleanup = results['measurement'], results['evidence'], results['cleanup']
     claim = measurement['claim']
     condition = document['condition']
-    report_format = next(number for number, name in REPORT_SCHEMAS.items() if name == document['schema'])
     extra = {}
     if 'achieved_scope' in document:
         extra.update(achieved_scope=document['achieved_scope'])
     if 'lineage' in document:
         lineage = document['lineage']
         extra.update(correction_of=dict(generation=lineage.get('derived_from'), published=dict(lineage.get('source_published') or {}), reason=lineage.get('reason')))
-    return dict(extra, schema=COMPACT_SCHEMAS[report_format], provider=document['provider'], label=document['label'], session_id=document['session_id'], separate_from_cax11=document['separate_from_cax11'], establishes=document['establishes'], as_of=document['as_of'],
+    return dict(extra, schema=COMPACT_SCHEMA, provider=document['provider'], label=document['label'], session_id=document['session_id'], separate_from_cax11=document['separate_from_cax11'], establishes=document['establishes'], as_of=document['as_of'],
                 results=dict(measurement=dict(search_status=measurement['search_status'], claim={key: claim.get(key) for key in ('kind', 'players', 'lower_bound', 'search_cap_reached', 'confirmed', 'statement')}, history_not_vouched_for=_safe_text((measurement['journal_claim_withheld'] or {}).get('statement'))), evidence=dict(status=evidence['status'], files=evidence['files'], bytes=evidence['bytes'], partial_files=evidence['partial_files'], corrupt_files=evidence['corrupt_files'], required_session_missing=len(evidence['required_session_missing']), controller_inputs_missing=len(evidence['controller_inputs_missing']), controller_inputs_corrupt=len(evidence['controller_inputs_corrupt']), paths_not_inventoried=len(evidence['not_inventoried'])),
                              cleanup=dict(known=cleanup['known'], outcome=cleanup['outcome'], overall=cleanup.get('overall'), verified_absent=cleanup['verified_absent'], verified_at=cleanup.get('verified_at'), overrun_s=cleanup.get('overrun_s'), overdue=cleanup.get('overdue'), unresolved_creates=cleanup.get('unresolved_creates'), statement=cleanup['statement'], resources=[dict(kind=item['kind'], status=item['status'], attempts=item['attempts'], verified_absent_at=item['verified_absent_at']) for item in cleanup.get('resources') or ()], incidents=[dict(kind=item['kind'], status=item['status'], opened_at=item['opened_at'], resolved_at=item['resolved_at'], overrun_s=item['overrun_s']) for item in cleanup.get('incidents') or ()])),
                 condition=dict(region=condition['region'], public_route=condition['public_route'], game=condition['game'], bot=condition['bot'], workload=condition['workload'], telemetry_schema=condition['telemetry_schema']), source={key: document['source'].get(key) for key in ('benchmark_sha', 'controller_sha', 'adapter_sha', 'rust_toolchain', 'target_triple', 'profile', 'cargo_lock_sha256', 'server_config_sha256', 'binary_sha256')}, manifest_sha256=document['manifest_sha256'], runs=[_compact_run(row) for row in document['runs']], confirmations=document['confirmations'], economics=_compact_economics(document['economics']),

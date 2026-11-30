@@ -173,7 +173,7 @@
     "bytes": 21632642,
     "files": 292,
     "inventory_file": "SHA256SUMS",
-    "inventory_sha256": "ef1de678c7ce3c177983a9075fe1d088c9b677ca0b1bba9a31b3ed3804aeb251",
+    "inventory_sha256": "3894b0774082ace90884244254de0105061f9401bd22c3a30143958c10b85b35",
     "policy": "Raw evidence is never published. The author keeps it privately on one laptop disk (a single copy, by accepted risk) indefinitely, and it is available on request, verifiable against this SHA256 inventory. If that disk is lost, these hashes point at evidence that no longer exists."
   },
   "reads_as": "CPU, memory, gaps, bandwidth and cost are diagnostics and add no gate. ENet loss is a smoothed estimate, not a measured fraction of datagrams dropped.",
@@ -6745,7 +6745,7 @@
       }
     }
   ],
-  "schema": "omega.do-session.published-summary/2",
+  "schema": "omega.do-session.published-summary/1",
   "separate_from_cax11": "DigitalOcean evidence only. It is not a CAX11 result, satisfies no part of the historical CAX11 gate and shows nothing about ARM versus x86.",
   "session_id": "do-cap-1v1g-20261030a",
   "source": {

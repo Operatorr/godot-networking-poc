@@ -210,7 +210,14 @@ class SmokeCheckpointAndResume(unittest.TestCase):
         with self.assertRaises(registry.Rejection) as denied:
             self.dispatch_second(later['fencing_token'])
         self.assertEqual(denied.exception.code, 'bad_state', 'a returning controller finds the session paused')
-        outcome, result = run_cli.resume_and_run(client, self.sim.session_id, lambda token: self.sim.executor(client=client, token=token, scorer=self.scorer()), 'operator: resume again', takeover=True)
+
+        def unexpected_readiness_probe(_report):
+            self.fail('a consumed resume must be refused before running readiness probes')
+
+        def returning_executor(token):
+            return self.sim.executor(client=client, token=token, scorer=self.scorer(), readiness_problems=unexpected_readiness_probe)
+
+        outcome, result = run_cli.resume_and_run(client, self.sim.session_id, returning_executor, 'operator: resume again', takeover=True)
         self.assertEqual((outcome['resumed'], outcome['code']), (False, 'lifecycle_resume_consumed'))
         self.assertEqual(result.code, 'lifecycle_resume_refused')
         self.assertEqual(len(self.resumed_events()), 1)

@@ -2105,8 +2105,10 @@ class RunExecutor:
         The client already retries under that id. One more explicit replay follows a reply that never came, and if that is lost too the outcome is
         unknown: it is reported as such, and nothing here assumes either answer. The registry allows a lifecycle smoke one resume only.
         """
-        request_id = 'resume:%s:%d' % (self.session_id, self.token)
         arguments = dict(session_id=self.session_id, fencing_token=self.token, operator_request_ref=operator_request_ref, checks=checks)
+        if not self.lifecycle_smoke:
+            return self.client.mutate('record_resume', **arguments)
+        request_id = 'resume:%s:%d' % (self.session_id, self.token)
         try:
             return self.client.mutate('record_resume', request_id, **arguments)
         except registry_client.RegistryUnavailable as error:
@@ -2167,6 +2169,8 @@ class RunExecutor:
             raise ResumeRefused('manifest_changed', 'the registry holds a different manifest')
         manifest_mod.verify_manifest(self.manifest, self.sha)
         checks['manifest_unchanged'] = True
+        if self.lifecycle_smoke and any(event['kind'] == 'resumed' for event in self.client.call('journal', session_id=self.session_id)):
+            raise ResumeRefused('lifecycle_resume_consumed', 'this lifecycle smoke already used its one resume')
         now = session_clock.parse(self.client.call('health', session_id=self.session_id)['evaluated_at'])
         if now >= session_clock.parse(status['cleanup_c_utc']):     # the registry's clock, never this machine's
             raise ResumeRefused('deadline_reached', status['cleanup_c_utc'])

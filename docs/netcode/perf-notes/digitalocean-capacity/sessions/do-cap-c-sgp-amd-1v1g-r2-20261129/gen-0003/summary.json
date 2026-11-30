@@ -7598,7 +7598,7 @@
       }
     }
   ],
-  "schema": "omega.do-session.published-summary/2",
+  "schema": "omega.do-session.published-summary/1",
   "separate_from_cax11": "DigitalOcean evidence only. It is not a CAX11 result, satisfies no part of the historical CAX11 gate and shows nothing about ARM versus x86.",
   "session_id": "do-cap-c-sgp-amd-1v1g-r2-20261129",
   "source": {
