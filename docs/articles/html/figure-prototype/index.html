@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omega Realm article figures · Prototype</title>
+<style>
+  body { margin: 0; font: 16px/1.55 var(--font-sans, system-ui, sans-serif); color: var(--foreground, #18243f); }
+  main { max-width: 780px; margin: auto; }
+  h1 { font-size: clamp(1.65rem, 6vw, 2.15rem); margin: 0 0 .35rem; line-height: 1.2; }
+  h2 { font-size: 1.3rem; margin: 1.8rem 0 .35rem; }
+  h3 { font-size: 1rem; margin: 1.15rem 0 .3rem; }
+  p { margin: .3rem 0 .65rem; }
+  figure { margin: .65rem 0 1.1rem; }
+  figure img { display: block; width: 100%; height: auto; border-radius: 6px; outline: 1px solid var(--border, #d9e1ec); }
+  figcaption, footer { font-size: .88rem; margin-top: .55rem; }
+  a { color: var(--primary, #244ec5); text-underline-offset: .15em; }
+  details { margin: .7rem 0; }
+  summary { cursor: pointer; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; gap: .5rem 1.3rem; margin: .8rem 0; }
+  label { font-size: .86rem; font-weight: 650; }
+  select { font: inherit; margin-left: .35rem; color: inherit; background: var(--card, #fff); border: 1px solid var(--border, #d9e1ec); border-radius: 4px; padding: .2rem .4rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Article figure prototype</h1>
+    <p>Proposed lineup for the author’s review. Open a figure at full size to inspect its labels.</p>
+    <div class="controls">
+      <label>Figure background
+        <select id="theme">
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label>F2 comparison
+        <select id="layout">
+          <option value="overlay">Overlay all four curves</option>
+          <option value="split">One panel per Snapshot rate</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <section id="part-1">
+    <h2>Part 1</h2>
+    <figure>
+      <a href="f2-egress-light.png"><img src="f2-egress-light.png" data-figure="f2-egress" width="1440" height="930"
+        alt="Log–log server egress model. At 1,000 players, naive egress is 1,973 Mbit/s at 30 Hz and 3,947 Mbit/s at 60 Hz. AoI-64 egress is 133 and 266 Mbit/s."></a>
+      <figcaption><strong>F2 · After the worked egress calculation.</strong> Use the overlay to show the bend at 65 connected players and the 2× shift between Snapshot rates on the same axes. Keep the table for exact lookup. <a href="../../omega-load-testing.C1.md">C1 §2 source</a></figcaption>
+    </figure>
+  </section>
+
+  <section id="part-2">
+    <h2>Part 2</h2>
+    <figure>
+      <a href="f6-certification-light.png"><img src="f6-certification-light.png" data-figure="f6-certification" width="1440" height="1070"
+        alt="In the 225-player climb median run Tick work p95 went from 35.89 to 23.53 ms. In the separate Frankfurt-generator campaign, 200 players passed five of five short runs and three of three five-minute runs. At 225 players four of five short runs passed."></a>
+      <figcaption><strong>F6 · Lead the results section with the 200-player certification.</strong> The climb panel compares medians across separate sessions at 225 players. The long-route RTT gate prevented certification in that campaign. The Frankfurt panel shows the scoped six-gate outcome, including the run that missed both the Tick overrun and receive-drop gates at 225. <a href="https://github.com/Operatorr/godot-networking-poc/issues/79#issuecomment-6603316453">Hill-climb evidence</a> · <a href="https://github.com/Operatorr/godot-networking-poc/issues/82#issuecomment-7335760337">Certification evidence</a></figcaption>
+    </figure>
+
+    <figure>
+      <a href="f3-snapshot-light.png"><img src="f3-snapshot-light.png" data-figure="f3-snapshot" width="1440" height="930"
+        alt="Delta Snapshot header: type, server Tick, server milliseconds, flags, Baseline Tick, entity count. Position-only records are 49 bits for players, 54 for projectiles and 53 for monsters."></a>
+      <figcaption><strong>F3 · Keep the layout beside the wire-format explanation.</strong> Byte widths are proportional within the header, and all three records share one bit scale. The encoder pads the end of the complete Snapshot to a byte boundary. <a href="../../../server/contract.md#snapshot-type-65-deltas-ch0-baselines-ch1--the-redesigned-state_update">Wire contract</a></figcaption>
+    </figure>
+
+    <details>
+      <summary>Historical and appendix figures</summary>
+      <h3>F1 · Original Strategy ramps</h3>
+      <p>Keep as a supporting link beside the early failed joins. The five original-build ramps explain why the test setup changed.</p>
+      <figure><a href="../assets/strategy-extension-timelines.png"><img src="../assets/strategy-extension-timelines.png" loading="lazy" alt="Original-build Strategy ramp timelines for authenticated population and game-host and bot-host CPU."></a></figure>
+
+      <h3>F4 · Downstream payload at 50 bots</h3>
+      <p>Keep the existing stacked bar in the appendix if the author wants a concrete illustration of the wire-format costs. Label it “50 default bots, local pre-fix build <code>62fbfc3</code>, downstream application payload.” Shares are indicative and fixed-build shares remain <code>[MEASURE]</code>. A fresh tally would be needed to make a fixed-build byte-share claim.</p>
+      <figure><a href="../assets/F4-payload.png"><img src="../assets/F4-payload.png" loading="lazy" alt="Historical local tally: projectile records were 7,466 of 13,687 bytes per recipient per second, or 54.5 percent."></a></figure>
+
+      <h3>F5 · Original CPU ladder</h3>
+      <p>Keep in the campaign report. Its requested-population axis and original-build CPU measurements serve as historical context. F6 carries the certification result.</p>
+      <figure><a href="../assets/cpu-vs-population.png"><img src="../assets/cpu-vs-population.png" loading="lazy" alt="Game and bot CPU versus requested population on the original build."></a></figure>
+    </details>
+  </section>
+
+  <footer>
+    <p>Working choice: one light Matplotlib style for F2, F3, and F6. The dark treatment uses the same scales and marks. Part 2 placement and captions are provisional while the <a href="https://github.com/Operatorr/godot-networking-poc/issues/95">C2 evidence refresh</a> is open.</p>
+  </footer>
+</main>
+<script>
+  const theme = document.querySelector("#theme");
+  const layout = document.querySelector("#layout");
+  const options = new URLSearchParams(location.search);
+  if (options.get("theme") === "dark") theme.value = "dark";
+  if (options.get("layout") === "split") layout.value = "split";
+
+  function renderFigures() {
+    for (const image of document.querySelectorAll("[data-figure]")) {
+      let name = image.dataset.figure;
+      if (name === "f2-egress" && layout.value === "split") name += "-split";
+      const source = `${name}-${theme.value}.png`;
+      image.src = source;
+      image.parentElement.href = source;
+    }
+  }
+
+  theme.addEventListener("change", renderFigures);
+  layout.addEventListener("change", renderFigures);
+  renderFigures();
+</script>
+</body>
+</html>
