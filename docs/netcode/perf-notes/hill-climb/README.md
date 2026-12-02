@@ -56,6 +56,24 @@ For the CAX11 with Mac mini bots, use `scripts/cax11_climb/climb.py`: alternatin
 proven by hash and config diff, median and range per arm, and a run budget. Its evidence lands in
 `loadtest-runs/cax11-climb/`.
 
+For the European certification, use `scripts/cax11_climb/certify.py` with an SSH-accessible
+Linux generator with at least four vCPUs. Build `omega-server` and `omega-load-test` in separate
+host checkouts from the same merged `master` commit. Allow only the generator to reach the
+isolated Arena on UDP 8081. The private settings file gives the SSH targets and checkout paths,
+the SSH key and known-hosts file, the Arena address, and the source commit. Run:
+
+```bash
+python3 -B scripts/cax11_climb/certify.py freeze /path/to/private-settings.json
+python3 -B scripts/cax11_climb/certify.py run /path/to/private-settings.json
+```
+
+The command writes the freeze, run journal, smoke and trial evidence under
+`loadtest-runs/cax11-europe/`. It runs 200 and 225 five times each, then confirms the
+highest 5/5 population three times. A gate failure consumes its scheduled slot.
+Infrastructure reruns share a separate two-run allowance and require a recorded reason.
+If the controller stops after reserving a slot, inspect the evidence before recording
+an infrastructure invalidation in that attempt's `invalid.json` and resuming.
+
 ### Reading a report
 
 The first screen is the whole answer:
@@ -112,16 +130,15 @@ Each `[ ]` is a decision or a measured fact; tick it with the ledger row that pr
       minute, RTT p95 8 ms, loss 0.08 %, CPU 58 %, tick p95 25.9 ms — but **178** kernel drops and
       0.7 % of ticks over 33 ms). Blocked on Change C (Snapshot build = 13 ms of the 18 ms tick).
       *(The old wall: 176–191 on CAX11; 12/200 survived locally before Change A.)*
-- [ ] **Rung 200 on CAX11** with Change A (the user's reference host) — Wayfinder ticket. Every gate
-      except absolute RTT now passes at 225 ([climb](cax11-tick-climb-20261103.md)); RTT waits for a
-      closer bot server.
+- [x] **Rung 200 on CAX11** with Change A. All six gates passed in five runs with a Frankfurt
+      generator. See [the European certification ledger](ledger.md#cax11-europe-20261202).
 - [ ] **Rung 300**
 - [ ] **Rung 500** — POC target floor.
 - [ ] **Rung 1000** — POC target ceiling.
 - [ ] **Same rung on the live host class** (Hetzner CAX11 / CCX13 / DO droplet): the local box is
       a 4-vCPU shared VM; the ladder here measures the *code*, the live run measures the *box*.
-- [ ] **5-minute confirmation** of the highest passing rung (the quick loop is 60 s by design;
-      memory growth, leaderboard cadence and respawn cycles need the longer run once).
+- [x] **5-minute confirmation** at 200 on CAX11. All three runs held 200 players for at least
+      five minutes and passed all six gates. See [the European certification](cax11-europe-certification-20261202.md).
 
 Optimization candidates are listed under *Hypotheses* with their status; when one is applied,
 re-run the rung that failed, append the ledger row, and move the hypothesis to *Confirmed* or
@@ -310,3 +327,14 @@ compact sort keys, and presized buffers with one delta-cache probe. Output is by
 old pipeline. Bot RTT p95 is still about 219 ms on a 207 ms path, so the CAX11 rung stays unchecked
 until a closer bot server exists. Rare stalls and a higher deferred records p95 remain open.
 See [the evidence, attempts and limits](cax11-tick-climb-20261103.md).
+
+### 2026-12-02 — CAX11 certified at 200 with Frankfurt bots
+
+The Falkenstein CAX11 passed all six gates **5/5 at 200** and **3/3 in the
+five-minute confirmation**. The 225-player result was **4/5**. One run held
+all 225 players but recorded 14,800 receive drops and 2.06% of Ticks over
+33.3 ms. The same burst included three `service_and_route` calls over 100 ms.
+The four-vCPU generator stayed below 36% on its busiest sampled worker, with
+zero UDP errors and zero connect timeouts in the campaign. The 300-player
+climb can start with its own European baseline and include the game-host stall
+in its profiling. See [the certification evidence](cax11-europe-certification-20261202.md).
