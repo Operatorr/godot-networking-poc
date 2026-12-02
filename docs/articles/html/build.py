@@ -228,19 +228,26 @@ def convert(key):
         wrap = soup.new_tag('div', attrs={'class': 'table-wrap', 'tabindex': '0', 'role': 'region', 'aria-label': 'Data table; scroll horizontally if needed'})
         table.replace_with(wrap); wrap.append(table)
         for th in table.find_all('th'): th['scope'] = 'col'
-    # Embed original campaign PNGs without changing or restyling their data.
+    # Embed the article's PNGs for offline reading.
     for image in list(soup.find_all('img')):
         if image['src'].startswith('data:'): continue
         original = (SOURCE / image['src']).resolve()
         if not original.is_file(): raise FileNotFoundError(original)
-        shutil.copy2(original, ASSETS / original.name)
+        is_campaign = original.parent != ASSETS
+        if is_campaign:
+            shutil.copy2(original, ASSETS / original.name)
         image['src'] = data_uri(original); image['loading'] = 'lazy'
         parent = image.parent
         if parent.name == 'p' and len(parent.contents) == 1:
-            parent.name = 'figure'; parent['class'] = ['campaign']
+            parent.name = 'figure'
+            parent['class'] = ['campaign' if is_campaign else 'technical']
             caption = parent.find_next_sibling('p')
-            if caption and caption.find('em') and caption.get_text().startswith(('F1.', 'F5.')):
-                caption.extract(); caption.name = 'figcaption'; parent.append(caption)
+            if caption and caption.find('em'):
+                number = re.match(r'(F[1-6])\.', caption.get_text())
+                if number:
+                    if not is_campaign:
+                        parent['id'] = number[1]
+                    caption.extract(); caption.name = 'figcaption'; parent.append(caption)
             if parent.parent.name == 'blockquote': parent.parent.unwrap()
     # Article/appendix links navigate the rendered editions. Other repo evidence links point
     # back into the checkout, with no network needed to retain their original destination.

@@ -9,28 +9,28 @@
   {
     "key": "C1",
     "file": "omega-load-testing.C1.html",
-    "words": 4645,
+    "words": 4603,
     "minutes": 21,
     "source": "omega-load-testing.C1.md"
   },
   {
     "key": "C2",
     "file": "omega-load-testing.C2.html",
-    "words": 4618,
+    "words": 4613,
     "minutes": 21,
     "source": "omega-load-testing.C2.md"
   },
   {
     "key": "appendices",
     "file": "omega-load-testing.appendices.html",
-    "words": 3068,
+    "words": 3107,
     "minutes": 14,
     "source": "omega-load-testing.appendices.md"
   },
   {
     "key": "evidence",
     "file": "evidence.html",
-    "words": 852,
+    "words": 824,
     "minutes": 4,
     "source": "README.md"
   }

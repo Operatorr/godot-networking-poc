@@ -25,9 +25,10 @@ generation tool produced them; the exact prompts are in `assets/prompts.md`.
 Reusable PNG assets are in `assets/`:
 
 - `A-cover.png`, `C1-cover.png`, `C2-cover.png` — generated editorial covers.
-- `F2-egress.png` — the draft's four egress columns on log–log axes.
-- `F3-snapshot-layout.png` — proportional header and position-only record layouts.
-- `F4-payload.png` — the original pre-fix local tally, with nested rows counted once.
+- `F2-egress-series.png` — combined log–log plot for Part 1.
+- `F3-snapshot-layout-series.png` and `F6-certification.png` — the wire-format and results figures for Part 2.
+- `F4-payload.png` — the original pre-fix local tally in the appendix, with nested rows counted once.
+- `F2-egress.png` and `F3-snapshot-layout.png` — earlier figures used by the single-article draft.
 - The two existing campaign PNGs, copied without alteration.
 
 Technical figures are drawn deterministically with Matplotlib. F2 and F4 retain their
@@ -43,4 +44,6 @@ python3 -m venv /tmp/omega-articles-venv
 /tmp/omega-articles-venv/bin/python docs/articles/html/build.py
 ```
 
-Rebuilding retains the generated cover PNGs and regenerates the figures and reading editions.
+Rebuilding retains the selected series PNGs and editorial covers and regenerates the original
+draft figures and reading editions. The selected F2, F3, and F6 are the light Matplotlib exports
+from the [figure prototype](https://github.com/Operatorr/godot-networking-poc/tree/fb4252f/docs/articles/html/figure-prototype).

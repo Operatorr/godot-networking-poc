@@ -50,22 +50,22 @@ C2 and its shared evidence through the 200-player certification.
 | `[MEASURE]` | In C2, open items include per-message byte shares, certified-build transfer, external billing reconciliation, a validated 1,000-CCU forecast, controlled impairment, and Snapshot15/AoI600 savings. Stage 4 supplies October fixed-build transfer and conditional costs in C2 and Appendix A.1. A retains its older markers until assembly. | A §5, §7; C2 §3, §5; Appendix A.1 |
 | `[PENDING]` | Editorial markers carried over from the first drafts. C2 uses the decided headline about the scoped 200-player result and tail Tick time. | A title, §8, §9; C1 title |
 | `[AUTHOR]` | A note or question for the rewrite (caveats to keep, sidebars to keep or cut) | all |
-| `[FIGURE Fn — new]` | A figure still to render. F1 and F5 exist as campaign PNGs and are embedded | see below |
+| `[FIGURE Fn — new]` | Figure brief carried over from the original single-article draft | A |
 
 ## Figures
 
 | # | Figure | Status |
 |---|---|---|
-| F1 | CPU + population per Strategy ramp (original build) | exists: `strategy-extension-timelines.png`, embedded in A §0, C2 §0 |
-| F2 | Server egress vs N, naive vs AoI-64, 30/60 Hz | **new**; data table in A §3 / C1 §2 |
-| F3 | Snapshot bit layout | **new**; ASCII stand-in in A §5 / C2 §3 |
-| F4 | Where the bytes go at 50 bots | **new**; data table in A §5 / C2 §3 |
-| F5 | CPU vs requested population (original build) | exists: `cpu-vs-population.png`, embedded in A §7, C2 §5 |
+| F1 | CPU and population per original Strategy ramp | Linked from C2 §0 |
+| F2 | Server egress vs. connected players at 30/60 Hz | Combined log–log plot in C1 §2 |
+| F3 | Delta Snapshot header and record layouts | Proportional diagram in C2 §3 |
+| F4 | Downstream application payload at 50 bots | Historical pre-fix tally in Appendix B.8 |
+| F5 | CPU vs. requested population on the original build | Original campaign CPU report |
+| F6 | Fixed-225 climb and Frankfurt certification | Main results figure in C2 §5 |
 
 ## Follow-ups
 
 - [Plan the network and transfer tests on the certified CAX11 build](https://github.com/Operatorr/godot-networking-poc/issues/85) tracks the deferred measurements.
-- [Choose and render the article's figures for Part 1 and Part 2](https://github.com/Operatorr/godot-networking-poc/issues/96) tracks figure selection and placement.
 - The author's rewrite, A assembly, and venue choice follow the evidence refresh.
 
 ## Historical recovery (2026-10-31)

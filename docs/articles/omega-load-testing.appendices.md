@@ -226,6 +226,12 @@ Delta record:     [typed id][mask 5 b] then, by mask bit:
   projectile 8, monster / world effect 4) + Ticks since sent − LOD penalty (0 / 4 / 8 at ≤ 400 /
   ≤ 1000 / beyond) + change bonus. Greedy admission.
 
+### B.8 Historical payload tally
+
+![F4. In a local 50-bot pre-fix tally, projectile records accounted for 7,466 of 13,687 downstream application bytes per recipient per second, or 54.5%.](html/assets/F4-payload.png)
+
+*F4. Local pre-fix build `62fbfc3`, 50 default bots. Shares describe downstream application payload for this tally. Per-message shares on the October fixed build and the certified build remain **[MEASURE]**. [Wire-format research](../research/omega-wire-format-and-cost.md).*
+
 ---
 
 ## Appendix C. How to reproduce

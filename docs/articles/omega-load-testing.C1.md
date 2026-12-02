@@ -277,8 +277,9 @@ on top with the same formula.
 | 500 | 495.8 | 66.5 | 991.7 | 133.0 | 60,000 |
 | 1000 | 1,973.3 | 133.0 | 3,946.6 | 265.9 | 210,000 |
 
-> [FIGURE F2 — new] Plot the four egress columns against N on log–log axes. The naive lines have
-> slope 2, the AoI-64 lines bend to slope 1 at N = 65. Mark 1 Gbit/s as a horizontal line.
+![F2. Modeled server egress on log scales. At 1,000 players the two naive curves reach 1,973 and 3,947 Mbit/s at 30 and 60 Hz. With AoI capped at 64 records they reach 133 and 266 Mbit/s.](html/assets/F2-egress-series.png)
+
+*F2. Modeled server egress for 63-bit player records over IPv4. The AoI-64 curves bend at 65 connected players. The dotted line marks 1 Gbit/s.*
 
 How to read it:
 

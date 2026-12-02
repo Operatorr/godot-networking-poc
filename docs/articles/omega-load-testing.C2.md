@@ -25,9 +25,7 @@ one-second CPU samples read **57–76% of one core**. Higher CPU use, lost playe
 followed. Every ramp failed before its five-minute measurement window. Those peaks record failed
 joins. The certification measures sustained play under defined gates. [Strategy extension report][strategy-ext].
 
-![F1. Game and bot CPU (100% = one logical CPU) and authenticated population during each of the five Strategy ramps. Original build.](../netcode/perf-notes/load-test-reports/2026-10-14-one-pass/strategy-extension-timelines.png)
-
-*F1. CPU and population per Strategy ramp, original build. [Strategy extension report][strategy-ext].*
+[Original Strategy ramp timelines (F1)](../netcode/perf-notes/load-test-reports/2026-10-14-one-pass/strategy-extension-timelines.png) show authenticated population and game- and bot-host CPU for all five ramps.
 
 [Part 1](omega-load-testing.C1.md) explains the industry limits. Here we open up the wire format
 and follow the test from those failed ramps to the scoped result at 200.
@@ -121,8 +119,9 @@ Moving player, position-only record = 49 bits
 └──────┴───────────┴──────┴──────────┴──────────┘
 ```
 
-> [FIGURE F3 — new] Bit-layout diagram: header, then one player (49 b), projectile (54 b) and
-> monster (53 b) record, to scale.
+![F3. A delta Snapshot starts with a 16-byte header. Position-only records use 49 bits for players, 54 for projectiles, and 53 for monsters.](html/assets/F3-snapshot-layout-series.png)
+
+*F3. Byte widths are proportional within the header. The entity rows share one bit scale. The encoder pads the final byte of the whole Snapshot.*
 
 The 2-bit kind plus an offset replaces a `u16 id + u8 type`. The 5-bit mask says which fields
 follow (POSITION, ANIMATION, FLAGS, REMOVED, FULL). A moving player costs **49 bits** a Tick, a
@@ -156,7 +155,7 @@ still apply. Per-message byte shares for the October fixed build and the certifi
 | · `PROJECTILE_FIRED`, every shot in the Instance | 1,125 | 8.2% |
 | Total | **13,687** | |
 
-> [FIGURE F4 — new] Stacked bar of this table.
+[Appendix B.8](omega-load-testing.appendices.md#b8-historical-payload-tally) shows the historical tally as a stacked bar (F4).
 
 Check: 16 B + (16.7 player records × 54.7 b + 37.1 projectile records × 54.2 b + 0.27 monster
 records × 53 b) / 8 ≈ **383 B**, against 384.1 B measured.
@@ -274,6 +273,10 @@ Linux UDP error counters. The generator passed in all 13 runs and peaked at 35.9
 | 200 | Five-minute confirmation | **3/3** | Overrun rates 0.087%, 0.022%, and 0.022% across the full-population intervals |
 | 225 | Short | **4/5** | Median run p95 22.15 ms, range 20.48–25.32 ms |
 
+![F6. At a fixed 225 players, median run Tick work p95 fell from 35.89 to 23.53 ms in the Mac mini climb. In the separate Frankfurt runs, 200 players passed five of five short runs and three of three five-minute confirmations. At 225, four of five passed.](html/assets/F6-certification.png)
+
+*F6. The Mac mini panel compares run medians across separate sessions at 225 players. The Frankfurt panel shows which runs passed all six gates. The marked run missed the Tick overrun and receive-drop gates. [Hill-climb report][hill-climb] · [Certification report][certification].*
+
 ENet RTT p95 was 14 ms in every short 200-player run and 15–77 ms across the 225-player runs.
 Server `SndbufErrors` ranged from 3,284 to 105,163 across the scored runs. That send-side
 pressure is outside the receive-drop gate, which kept its original definition.
@@ -380,9 +383,8 @@ CPU here is a one-second average, so a shorter stall or burst can overflow a que
 second still averages under 100%. The first interval with game CPU ≥ 95% came later, at 176–191
 players.
 
-> ![F5. Game and bot CPU against requested population, original build.](../netcode/perf-notes/load-test-reports/2026-10-14-one-pass/cpu-vs-population.png)
->
-> *F5. CPU against requested population, original build.*
+The [original campaign CPU report](../netcode/perf-notes/load-test-reports/2026-10-14-one-pass/CPU.md)
+includes the CPU-versus-requested-population plot (F5).
 
 **October fixed-build Strategy 200** reached 200, fell to about 80 and was collector-invalid, with
 135,913 game-host and 299 bot-host receive errors before the measurement window. With both hosts
