@@ -16,21 +16,21 @@
   {
     "key": "C2",
     "file": "omega-load-testing.C2.html",
-    "words": 4403,
-    "minutes": 20,
+    "words": 4618,
+    "minutes": 21,
     "source": "omega-load-testing.C2.md"
   },
   {
     "key": "appendices",
     "file": "omega-load-testing.appendices.html",
-    "words": 2224,
-    "minutes": 10,
+    "words": 3068,
+    "minutes": 14,
     "source": "omega-load-testing.appendices.md"
   },
   {
     "key": "evidence",
     "file": "evidence.html",
-    "words": 838,
+    "words": 852,
     "minutes": 4,
     "source": "README.md"
   }

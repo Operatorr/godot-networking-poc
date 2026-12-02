@@ -6,13 +6,15 @@
 @media(max-width:760px){.masthead{padding:0 22px;height:65px}.wordmark{font-size:30px}.edition{display:none}.topnav{margin:20px 22px 0;gap:3px}.topnav a{padding:8px 10px;font-size:11px}.article-head{margin:38px 22px 0}h1{font-size:35px;letter-spacing:-1.2px;margin-top:19px}.subtitle{font-size:19px}.hero{margin:28px 0 33px}.hero figcaption{font-size:11px}.body{margin-inline:22px;font-size:19px;line-height:1.68}.body h2{font-size:26px;margin-top:45px}.body h3{font-size:22px}.body pre{padding:16px}.body .editorial{padding:15px}.endmatter{margin:50px 22px}.cards{grid-template-columns:1fr;gap:35px;margin-top:30px}.card img{aspect-ratio:1.8}.landing{margin:42px 22px}.landing h1{font-size:38px;letter-spacing:-1.3px}.landing-intro{font-size:18px}.body .technical,.body .campaign{width:calc(100% + 24px);max-width:calc(100% + 24px);margin-left:-12px}.toolbar{font-size:11px}.byline{margin:24px 0}.eyebrow{font-size:10px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @media print{.masthead,.topnav,.toolbar,.contents,.reading-progress,.next-links,.skip{display:none}.article-head{margin-top:0}.hero{max-width:700px}.body{font-size:12pt}.body h2{break-after:avoid}.table-wrap,figure{break-inside:avoid}.body .technical,.body .campaign{width:100%;margin-left:0}.draft-context{display:none}a{color:inherit}.endmatter{margin-bottom:0}}
-</style></head><body><a class="skip" href="#main">Skip to article</a><div class="reading-progress" aria-hidden="true"></div><header class="masthead"><a class="wordmark" href="index.html" aria-label="Medium-style local article collection">Medium<span style="color:#2554ca">.</span></a><span class="edition">OMEGA REALM / LOCAL READING EDITION</span><a class="collection-link" href="index.html">All drafts ↗</a></header><nav class="topnav" aria-label="Article editions"><a href="omega-load-testing.A.html" >A · Single article</a><a href="omega-load-testing.C1.html" >C1 · Part 1</a><a href="omega-load-testing.C2.html" >C2 · Part 2</a><a href="omega-load-testing.appendices.html" >Appendices</a></nav><main id="main"><header class="article-head"><div class="eyebrow">Editorial companion</div><h1>Evidence rules &amp; draft notes</h1><p class="subtitle">The original README, rendered alongside the articles for reference.</p><div class="byline"><div class="avatar" aria-hidden="true">Ω</div><div><div class="author-name">Omega Realm <span style="color:#888">· Engineering</span></div><div class="meta">4 min read · October 2026 · First draft</div></div></div><div class="toolbar"><span>Reference edition</span><a href="#contents">Contents ↓</a><button type="button" data-notes aria-pressed="false">Hide author notes</button></div></header><article class="body"><details class="contents" id="contents"><summary>In this article</summary><ol><li><a href="#the-three-drafts">The three drafts</a></li><li><a href="#evidence-rules-the-drafts-follow">Evidence rules the drafts follow</a></li><li><a href="#markers">Markers</a></li><li><a href="#figures">Figures</a></li><li><a href="#follow-ups-this-draft-does-not-do">Follow-ups this draft does not do</a></li><li><a href="#historical-recovery-2026-10-31">Historical recovery (2026-10-31)</a></li></ol></details><p>First drafts for <a href="https://github.com/Operatorr/godot-networking-poc/issues/33">Write the full first draft of the article</a>,
-on the map <a href="https://github.com/Operatorr/godot-networking-poc/issues/23">Article: load testing Omega Realm &amp; why realtime games cap at ~64 players</a>.
+</style></head><body><a class="skip" href="#main">Skip to article</a><div class="reading-progress" aria-hidden="true"></div><header class="masthead"><a class="wordmark" href="index.html" aria-label="Medium-style local article collection">Medium<span style="color:#2554ca">.</span></a><span class="edition">OMEGA REALM / LOCAL READING EDITION</span><a class="collection-link" href="index.html">All drafts ↗</a></header><nav class="topnav" aria-label="Article editions"><a href="omega-load-testing.A.html" >A · Single article</a><a href="omega-load-testing.C1.html" >C1 · Part 1</a><a href="omega-load-testing.C2.html" >C2 · Part 2</a><a href="omega-load-testing.appendices.html" >Appendices</a></nav><main id="main"><header class="article-head"><div class="eyebrow">Editorial companion</div><h1>Evidence rules &amp; draft notes</h1><p class="subtitle">The article README, including the evidence scope and remaining editorial work.</p><div class="byline"><div class="avatar" aria-hidden="true">Ω</div><div><div class="author-name">Omega Realm <span style="color:#888">· Engineering</span></div><div class="meta">4 min read · December 2026 · Evidence refresh</div></div></div><div class="toolbar"><span>Reference edition</span><a href="#contents">Contents ↓</a><button type="button" data-notes aria-pressed="false">Hide author notes</button></div></header><article class="body"><details class="contents" id="contents"><summary>In this article</summary><ol><li><a href="#the-three-drafts">The three drafts</a></li><li><a href="#evidence-rules-the-drafts-follow">Evidence rules the drafts follow</a></li><li><a href="#markers">Markers</a></li><li><a href="#figures">Figures</a></li><li><a href="#follow-ups">Follow-ups</a></li><li><a href="#historical-recovery-2026-10-31">Historical recovery (2026-10-31)</a></li></ol></details><p>First drafts for <a href="https://github.com/Operatorr/godot-networking-poc/issues/33">Write the full first draft of the article</a>,
+on the <a href="https://github.com/Operatorr/godot-networking-poc/issues/23">Omega Realm roadmap</a>.
 Audience: gamedev engineers. The author rewrites by hand, so the drafts favour complete facts,
 derivations and sources over polished prose.</p>
 <h2 id="the-three-drafts">The three drafts</h2>
-<p>Per the <a href="https://github.com/Operatorr/godot-networking-poc/issues/32#issuecomment-6186284697">outline decision</a>,
-there are three drafts so the author can compare them and choose.</p>
+<p>The first draft produced three versions for comparison. The author chose to rewrite
+C1 and C2, ship Part 1 first, and assemble A from those rewrites. This branch refreshes
+C2 and its shared evidence through the 200-player certification.
+<a href="https://github.com/Operatorr/godot-networking-poc/issues/51#issuecomment-7336321164">Article shape and headline decision</a>.</p>
 <div aria-label="Data table; scroll horizontally if needed" class="table-wrap" role="region" tabindex="0"><table>
 <thead>
 <tr>
@@ -38,8 +40,8 @@ there are three drafts so the author can compare them and choose.</p>
 <tr>
 <td><strong>C2</strong></td>
 <td><a href="omega-load-testing.C2.html"><code>omega-load-testing.C2.md</code></a></td>
-<td>Part 2, "Load-testing Omega": cold open, Omega, a one-page recap of Part 1's math (E = N·D, AoI, Battlefield vs Rust), wire format, method, results, which wall, conclusion. Condensed from A</td>
-<td>~3.2k / ~3.9k words</td>
+<td>Part 2, "One server core holds 200 realtime players at 30 Hz": wire format, test methodology, the October campaigns, the fixed-load climb, and the Frankfurt certification</td>
+<td>see <a href="../html/manifest.json">reading manifest</a></td>
 </tr>
 <tr>
 <td>shared</td>
@@ -49,19 +51,18 @@ there are three drafts so the author can compare them and choose.</p>
 </tr>
 </tbody>
 </table></div>
-<p>C1's sections are A's sections nearly verbatim; C2 trims A. Numbers are identical across drafts.</p>
 <h2 id="evidence-rules-the-drafts-follow">Evidence rules the drafts follow</h2>
 <ul>
-<li><strong>Results cite only the <a href="https://github.com/Operatorr/godot-networking-poc/issues/31#issuecomment-6382173465">accepted bounded results audit</a></strong>
-  (author-accepted 2026-10-25), under the <a href="https://github.com/Operatorr/godot-networking-poc/issues/39#issuecomment-6382109701">bounded correctness closure</a>.
-  No complete clean campaign, general capacity limit, 500–1000-player result, long-term stability or
-  causal speedup percentage is claimed.</li>
-<li><strong>Two builds, never pooled.</strong></li>
+<li><strong>October classifications follow the accepted audit.</strong> A retains the October results draft.
+  C2 adds Stage 4, the Mac mini climb, and the Frankfurt certification. Its 200-player result
+  applies to the tested 30 Hz Arena, workload, build, buffer setting, topology, and duration.
+  <a href="https://github.com/Operatorr/godot-networking-poc/issues/31#issuecomment-6382173465">October audit</a> · <a href="https://github.com/Operatorr/godot-networking-poc/issues/82#issuecomment-7335760337">Certification resolution</a>.</li>
+<li><strong>The October audit has two separate builds.</strong></li>
 <li><em>Original build</em>: game <code>b1266c1</code>, 14 Oct 2026 campaign, 512 KiB effective socket buffers. Source of
     the five failed Strategy ramps (191/185/176/180/190), the original ladder, Strategy 50/100 transfer.</li>
 <li><em>Fixed build</em>: game SHA-256 <code>de92e120…</code>, 22–24 Oct 2026 correctness campaign, 4 MiB effective game
-    buffers. Source of the ten clean cells, including Strategy 150. Its extracted fixes on <code>master</code>
-    were validated locally, not load-tested again.</li>
+    buffers. Source of the ten clean cells, including Strategy 150, and the Stage 4 transfer
+    analysis. The later climb and certification have their own builds, conditions, and gates.</li>
 <li>Failed and invalid classifications stand: the ramps are <strong>failed join ramps, not a capacity</strong>;
   Idle150 is non-clean; fixed-build Strategy200 is collector-invalid; Strategy125/150 (original) are
   generator-invalid. Unknowns stay unknown.</li>
@@ -86,13 +87,13 @@ there are three drafts so the author can compare them and choose.</p>
 <tbody>
 <tr>
 <td><code>[MEASURE]</code></td>
-<td>Needs fixed-build data we don't have: fixed-build byte shares; fixed-build outbound bytes per player-second; external transfer, monthly/yearly cost, 1000-CCU forecast; network-impairment and Snapshot15/AoI600 comparisons. All deferred to <a href="https://github.com/Operatorr/godot-networking-poc/issues/47">Stage 4</a></td>
-<td>A §5, §7; C2 §3, §5</td>
+<td>In C2, open items include per-message byte shares, certified-build transfer, external billing reconciliation, a validated 1,000-CCU forecast, controlled impairment, and Snapshot15/AoI600 savings. Stage 4 supplies October fixed-build transfer and conditional costs in C2 and Appendix A.1. A retains its older markers until assembly.</td>
+<td>A §5, §7; C2 §3, §5; Appendix A.1</td>
 </tr>
 <tr>
 <td><code>[PENDING]</code></td>
-<td>Editorial decision: the titles and the headline claim in "Which wall did we hit?" (draft framing: "same wall, with a twist: the receive path fails before the CPU"). On the map this stays fog</td>
-<td>A title, §8, §9; C1 title; C2 title, §6, §7</td>
+<td>Editorial markers carried over from the first drafts. C2 uses the decided headline about the scoped 200-player result and tail Tick time.</td>
+<td>A title, §8, §9; C1 title</td>
 </tr>
 <tr>
 <td><code>[AUTHOR]</code></td>
@@ -143,14 +144,14 @@ there are three drafts so the author can compare them and choose.</p>
 </tr>
 </tbody>
 </table></div>
-<h2 id="follow-ups-this-draft-does-not-do">Follow-ups this draft does not do</h2>
+<h2 id="follow-ups">Follow-ups</h2>
 <ul>
-<li><a href="https://github.com/Operatorr/godot-networking-poc/issues/47">Complete deferred load-test evidence and economics — Stage 4</a>:
-  fills the <code>[MEASURE]</code> slots, under its own reviewed plan.</li>
-<li>Choosing A or C1+C2, the headline, figure rendering and venue: editorial work after the author's read.</li>
+<li><a href="https://github.com/Operatorr/godot-networking-poc/issues/85">Plan the network and transfer tests on the certified CAX11 build</a> tracks the deferred measurements.</li>
+<li><a href="https://github.com/Operatorr/godot-networking-poc/issues/96">Choose and render the article's figures for Part 1 and Part 2</a> tracks figure selection and placement.</li>
+<li>The author's rewrite, A assembly, and venue choice follow the evidence refresh.</li>
 </ul>
 <h2 id="historical-recovery-2026-10-31">Historical recovery (2026-10-31)</h2>
-<p><a href="https://github.com/Operatorr/godot-networking-poc/issues/28">Retrieve historical load-test reports and incorporate them after the first draft</a>: nineteen original JSON reports recovered, including the 32.9 Hz run. See the <a href="../../netcode/perf-notes/load-test-reports/2026-06-recovered/SUMMARY.md">complete recovery record</a> and SHA256 inventory. A, C2 and the appendices incorporate qualified historical evidence; HTML editions are regenerated. Raw files remain local and ignored. No new capacity claim or controlled DO/CAX11 comparison follows from recovery.</p></article></main><footer class="endmatter"><p>Local reading edition. Draft wording, evidence markers, and caveats are retained. Subtitle and cover artwork are presentation additions. No editorial choice has been finalized.</p><div class="next-links"><a href="omega-load-testing.A.html">Read A →</a><a href="omega-load-testing.C1.html">Read C1 →</a><a href="omega-load-testing.C2.html">Read C2 →</a><a href="omega-load-testing.appendices.html">Appendices →</a></div></footer><script>
+<p><a href="https://github.com/Operatorr/godot-networking-poc/issues/28">Retrieve historical load-test reports and incorporate them after the first draft</a>: nineteen original JSON reports recovered, including the 32.9 Hz run. See the <a href="../../netcode/perf-notes/load-test-reports/2026-06-recovered/SUMMARY.md">complete recovery record</a> and SHA256 inventory. A, C2 and the appendices incorporate qualified historical evidence; HTML editions are regenerated. Raw files remain local and ignored. No new capacity claim or controlled DO/CAX11 comparison follows from recovery.</p></article></main><footer class="endmatter"><p>Local reading edition. Draft wording, evidence markers, and caveats are retained. Subtitle and cover artwork are presentation additions.</p><div class="next-links"><a href="omega-load-testing.A.html">Read A →</a><a href="omega-load-testing.C1.html">Read C1 →</a><a href="omega-load-testing.C2.html">Read C2 →</a><a href="omega-load-testing.appendices.html">Appendices →</a></div></footer><script>
 const toggle = document.querySelector('[data-notes]');
 if(toggle) toggle.addEventListener('click', () => {
  const hidden = document.body.classList.toggle('notes-hidden');

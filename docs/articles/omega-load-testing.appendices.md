@@ -47,7 +47,7 @@ Transfer
                                                      apply allowance rounding per month)
 ```
 
-**Omega's measured constants (A §5, C2 "wire format").** H_s = 16 B delta / 12 B Baseline;
+**Omega's wire widths and Arena settings (A §5, C2 §3).** H_s = 16 B delta / 12 B Baseline;
 b_e = 49 b moving player, 54 b projectile, 53 b monster; I = 22 B; f = f_in = 30 Hz; L = 1200 B;
 AoI enter 1000 u / exit 1100 u; Arena 2000 × 2000 u.
 
@@ -74,6 +74,37 @@ formulas above.
 | D12 | 3,670,419.81 × 86,400 × 30; × 365 | 9,513,728,147,520 B; 115,750,359,128,160 B |
 | Rust | 105 KB/s / 6% / 122 players | ~1.75 MB/s total; ~14.3 kB/s per player |
 
+### A.1 October fixed-build transfer and cost
+
+Stage 4 used the October fixed game binary `de92e120…` and ten clean cells with same-zone
+Hetzner bots. For each cell it divided game-host outbound IP bytes by authenticated
+player-seconds across the same 299 complete wire seconds. Full authenticated population held
+throughout those seconds. [Stage 4 report][stage4] · [Exact rate CSV][stage4-csv].
+
+| Workload | 50 (B/player-s) | 100 (B/player-s) | 150 (B/player-s) |
+|---|---:|---:|---:|
+| Idle | — | 8,945 | — |
+| Movement | 13,431 | 15,856 | 16,067 |
+| Combat | 21,529 | 37,521 | — |
+| Clustered | 24,480 | — | — |
+| Strategy | 21,986 | 36,132 | 46,236 |
+
+- **Strategy 150 example [D].** The source gives about 6,935,325 outbound IP B/s. Dividing by 150
+  players gives 46,235.5 B/player-s. At continuous full occupancy that is 17.98 TB per 30 days
+  or 18.58 TB per 31 days, 92.9% of the modeled 20 TB monthly allowance.
+- **Host costs [D].** Stage 4's retained inputs are $6.99 compute and $0.60 IPv4 per host-month.
+  That gives $7.59/month and $91.08/year for one host, or $15.18/month and $182.16/year for the
+  test pair, before tax. At 100 CCU, the largest 31-day volume among the measured workloads is
+  Combat at 10.05 TB. Continuous occupancy, monthly allowances, and retained prices are model
+  inputs. The exact provider account price and billed byte layer remain unverified.
+- **External accounting.** The old-build three-client check measured 4,844,642 outbound IP B
+  over 900 authenticated player-seconds (5,382.94 B/player-s). The provider display showed no
+  change across the observation, so the bytes could not be reconciled to billed transfer.
+- **Still [MEASURE].** Certified-build IP transfer, per-message byte shares, a validated
+  1,000-CCU forecast, external billing reconciliation, controlled network impairment, and
+  Snapshot15/AoI600 savings. Stage 4 retains an old-build Combat100 native/delay25 pair without
+  an after-control. It supplies two observations and leaves the impairment effect unresolved.
+
 ---
 
 ## Appendix B. Full bit layouts
@@ -83,6 +114,11 @@ verified at commit `62fbfc3`; the correctness fixes changed no layout. Bit field
 any byte-sized write pads the partial byte first.
 
 ### B.1 Framing and channels
+
+The table records the October channel plan used by the historical payload model. On the
+certified build, player `PROJECTILE_FIRED` moves to ch0 and fire-event recipients are scoped to
+the shooter's AoI. Monster fire stays on ch1 and may replay owner information on AoI entry.
+The event's byte width is unchanged. [Certified revision wire contract][wire-certified].
 
 ```
 ENet datagram (one per peer per flush; ENet coalesces up to 32 commands)
@@ -166,7 +202,7 @@ Delta record:     [typed id][mask 5 b] then, by mask bit:
 | Packet | Bytes | Recipients | Rate |
 |---|---:|---|---|
 | ActionConfirm (66, ch0) | 16 | owner | each Tick with input |
-| `PROJECTILE_FIRED` (67/12, ch1) | 12 | **all peers** | every shot |
+| `PROJECTILE_FIRED` (67/12, historical ch1) | 12 | **all peers** on the pre-Change A build | every shot |
 | `DAMAGE` (67/1) | 9 | all peers | per hit |
 | `KILL` / `KILL_PVP` | 6 | all peers | per kill |
 | `RESPAWN` | 10 | all peers | per respawn |
@@ -229,6 +265,46 @@ exact windows are in the reports:
 > map authorizes none. The reproduce appendix should say "here is how we did it", not invite
 > readers to run our hosts.
 
+### C.1 Tick-work climb and certification
+
+The Mac mini climb froze its load case at 225 authenticated Strategy bots and scored the
+first 1,800 consecutive Ticks at target population. The pooled baseline and final build are
+from separate sessions. The direct comparisons ran five trials per side, alternating.
+[Hill-climb protocol, results, and ranges][hill-climb].
+
+| 225-player comparison | Baseline median run Tick work p95 | Candidate median run Tick work p95 |
+|---|---:|---:|
+| Pooled frozen baseline (15) to final build (5) | 35.89 ms (31.60–48.31) | 23.53 ms (23.18–25.69) |
+| Frozen baseline to Attempt 7, direct 5 vs 5 | 37.39 ms | 26.67 ms |
+| Attempt 7 to final build, direct 5 vs 5 | 25.99 ms | 23.53 ms |
+
+The pooled change is 100 × (23.53 / 35.89 − 1) ≈ **−34.4%**. The final five passed the
+population, bot-error, overrun, receive-drop, and ENet loss gates. Their 219 ms ENet RTT p95
+missed the remaining gate. The baseline buffer comparison at 200 used a 2 MiB receive request
+and took the median whole-run socket drop count from 47,893 to zero in five runs per setting.
+[Hill-climb report][hill-climb].
+
+The certification used release revision `020393345ce32a05e62b218e1e06550628aacfda`,
+a Falkenstein CAX11, a Frankfurt four-worker generator, 100 ms join stagger, seed 1,
+and a 2 MiB UDP receive request (4 MiB effective on Linux). Short runs used the first 1,800
+consecutive Ticks at target population. Confirmation captures allowed 305 seconds to cover
+at least 300 seconds and 9,000 consecutive Ticks at full population. All game and bot binary
+hashes, config hashes, window rules, and per-run counters are pinned in the
+[certification report][certification]. The six gates and the separate generator check are
+listed in [C2 §5](omega-load-testing.C2.md#5-results).
+
+| Full-population evidence at 200 | Seconds | Consecutive Ticks | Ticks over 33.3 ms | All six gates |
+|---|---:|---:|---:|---|
+| 200-confirm-1 | 305.00 | 9,151 | 0.087% | Pass |
+| 200-confirm-2 | 304.97 | 9,150 | 0.022% | Pass |
+| 200-confirm-3 | 305.00 | 9,151 | 0.022% | Pass |
+
+The other results are 5/5 short runs passing at 200 and 4/5 at 225. The failed 225-player
+run retained everyone, missed the overrun and receive-drop gates, and had 37/1,800 overruns
+(2.06%) and 14,800 receive-buffer errors. The report separates these receive drops from the
+send-buffer errors recorded across the campaign. The 200 result is scoped to this setup and
+duration. The October join-ramp peaks and clean cells use different builds and gates.
+
 ---
 
 ## Appendix D. Sources, grouped by section
@@ -249,6 +325,7 @@ Tags: [P] primary, read directly · [S] first-party statement read through the p
   [clean Strategy 150](https://github.com/Operatorr/godot-networking-poc/blob/fcf4f62c3d625a24caf8c462e186c8887fa98ce9/docs/netcode/perf-notes/load-test-reports/2026-10-22-clean-runs/clean-strategy150-r2-20261022.md)
 - [Accepted bounded results audit](https://github.com/Operatorr/godot-networking-poc/issues/31#issuecomment-6382173465) (author-accepted 2026-10-25)
 - [Idle150 delivery follow-up](https://github.com/Operatorr/godot-networking-poc/issues/45), [Strategy overload follow-up](https://github.com/Operatorr/godot-networking-poc/issues/46), [Stage 4 deferred evidence](https://github.com/Operatorr/godot-networking-poc/issues/47)
+- [Stage 4 October fixed-build transfer and conditional costs][stage4], [Mac mini rung and RTT gate](https://github.com/Operatorr/godot-networking-poc/issues/53#issuecomment-6570416251), [frozen 225-player Tick-work climb][hill-climb], [Frankfurt-generator certification][certification]
 - Code: `rust/protocol`, `rust/server`, `rust/load_test`; [wire-format research](../research/omega-wire-format-and-cost.md)
 
 ### Industry case studies (A §2; C1 "the ceiling")
@@ -296,4 +373,10 @@ Full note: [`mmo-scaling-tab-target.md`](../research/mmo-scaling-tab-target.md).
 
 The [complete historical inventory and reconciliation](../netcode/perf-notes/load-test-reports/2026-06-recovered/SUMMARY.md) contains all nineteen reports' requested/connected populations, duration, endpoint category, last rolling Tick statistics, bandwidth, RTT, loss and original gate outcomes. Its [SHA256 inventory](../netcode/perf-notes/load-test-reports/2026-06-recovered/inventory.json) also identifies the historical Markdown/HTML interpretation from `feature/performance-minmaxxing`. Original bytes stay in the ignored `raw/` directory beside the summary.
 
-Both previously pasted summaries match recovered files. A and C2 now cite recovered evidence for the 32.9 Hz estimator example and retain the 99-connected-of-200-requested stress attempt as historical context only. Fourteen reports target loopback; five target the remote host, which the author identifies as DigitalOcean Singapore with this computer generating the load. Missing build/config pins, generator utilization and full-window server counters prevent controlled performance or economics comparisons. Existing `[MEASURE]` slots remain unfilled.
+Both previously pasted summaries match recovered files. A and C2 now cite recovered evidence for the 32.9 Hz estimator example and retain the 99-connected-of-200-requested stress attempt as historical context only. Fourteen reports target loopback; five target the remote host, which the author identifies as DigitalOcean Singapore with this computer generating the load. Missing build/config pins, generator utilization and full-window server counters prevent controlled performance or economics comparisons. The June recovery fills no load or transfer measurement slots.
+
+[stage4]: https://github.com/Operatorr/godot-networking-poc/blob/89e2efeb7ace91aadf36b34b8e0ecc36a6758629/docs/netcode/perf-notes/load-test-reports/2026-11-04-stage4-evidence/COVERAGE.md
+[stage4-csv]: https://github.com/Operatorr/godot-networking-poc/blob/89e2efeb7ace91aadf36b34b8e0ecc36a6758629/docs/netcode/perf-notes/load-test-reports/2026-11-04-stage4-evidence/fixed-build-transfer.csv
+[hill-climb]: https://github.com/Operatorr/godot-networking-poc/blob/5d7e0c167a12c671e8367df8deadc376542abc7e/docs/netcode/perf-notes/hill-climb/cax11-tick-climb-20261103.md
+[certification]: https://github.com/Operatorr/godot-networking-poc/blob/4aa1fd06a1f50716b6e0f5912c0f4d4549f3ef57/docs/netcode/perf-notes/hill-climb/cax11-europe-certification-20261202.md
+[wire-certified]: https://github.com/Operatorr/godot-networking-poc/blob/020393345ce32a05e62b218e1e06550628aacfda/docs/server/contract.md#channels

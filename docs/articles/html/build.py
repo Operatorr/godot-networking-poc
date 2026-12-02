@@ -125,16 +125,16 @@ def data_uri(path):
 TITLES = {
     'A': 'We wanted 1000 players on one server. The first build broke near 190.',
     'C1': 'Why realtime games cap at ~64–150 players',
-    'C2': 'Load-testing Omega, a bit-packed Rust game server',
+    'C2': (SOURCE / 'omega-load-testing.C2.md').read_text().splitlines()[0].removeprefix('# Part 2: '),
     'appendices': 'The numbers behind the story',
     'evidence': 'Evidence rules & draft notes',
 }
 SUBTITLES = {
     'A': 'The networking math, the bytes on the wire, and what our load test could actually prove.',
     'C1': 'Part 1 · The arithmetic behind player caps, from Battlefield to tab-target MMOs.',
-    'C2': 'Part 2 · Five failed ramps, a round of fixes, and one clean 150-player observation.',
+    'C2': 'Part 2 · The tuned CAX11, the six gates, and where the receive queue failed at 225.',
     'appendices': 'Shared appendices · Formula sheet, wire layouts, reproduction steps, and sources.',
-    'evidence': 'The original README, rendered alongside the articles for reference.',
+    'evidence': 'The article README, including the evidence scope and remaining editorial work.',
 }
 FIGURES = {
     'F2': ('F2-egress.png', 'F2. Derived server-egress model, using the four columns in the draft. Log–log axes; 1 Gbit/s marked. Players only; not a load-test result.'),
@@ -196,7 +196,9 @@ def convert(key):
     if key in ('A', 'C1', 'C2'):
         intro = soup.find('blockquote')
         detail = soup.new_tag('details', attrs={'class': 'draft-context'})
-        summary = soup.new_tag('summary'); summary.string = 'About this draft · title candidates & editorial context'
+        summary = soup.new_tag('summary')
+        summary.string = ('About this draft · evidence and series' if key == 'C2'
+                          else 'About this draft · title candidates & editorial context')
         detail.append(summary); intro.replace_with(detail); detail.append(intro)
         hr = detail.find_next_sibling('hr')
         if hr: hr.decompose()
@@ -267,8 +269,13 @@ def convert(key):
     if key in ('A', 'C1', 'C2'):
         hero = f'<figure class="hero"><img src="{data_uri(ASSETS / (key + "-cover.png"))}" alt="{dict(A="Blue particles accumulating at a narrow aperture: a conceptual networking bottleneck.", C1="Blue network connections becoming a dense luminous web: a conceptual fan-out illustration.", C2="Blue packet-like tiles accumulating at a glowing gateway: a conceptual load-test illustration.")[key]}"><figcaption>Conceptual editorial illustration · AI-generated · not a visualization of measured data</figcaption></figure>'
     label = {'A': 'Single article / Draft A', 'C1': 'Two-part series / Draft C1', 'C2': 'Two-part series / Draft C2', 'appendices': 'Technical companion', 'evidence': 'Editorial companion'}[key]
-    provisional = '<span class="badge">Provisional title</span>' if key in ('A', 'C1', 'C2') else '<span>Reference edition</span>'
-    body = f'''{nav(key)}<main id="main"><header class="article-head"><div class="eyebrow">{label}</div><h1>{html.escape(TITLES[key])}</h1><p class="subtitle">{html.escape(SUBTITLES[key])}</p><div class="byline"><div class="avatar" aria-hidden="true">Ω</div><div><div class="author-name">Omega Realm <span style="color:#888">· Engineering</span></div><div class="meta">{minutes} min read · October 2026 · First draft</div></div></div><div class="toolbar">{provisional}<a href="#contents">Contents ↓</a><button type="button" data-notes aria-pressed="false">Hide author notes</button></div></header>{hero}<article class="body">{toc}{soup}</article></main><footer class="endmatter"><p>Local reading edition. Draft wording, evidence markers, and caveats are retained. Subtitle and cover artwork are presentation additions. No editorial choice has been finalized.</p><div class="next-links">{''.join(f'<a href="{filename(k)}">{label} →</a>' for k,label in [('A','Read A'),('C1','Read C1'),('C2','Read C2'),('appendices','Appendices'),('evidence','Evidence rules')] if k != key)}</div></footer>'''
+    provisional = '<span class="badge">Provisional title</span>' if key in ('A', 'C1') else '<span>Reference edition</span>'
+    edition = 'December 2026 · Evidence refresh' if key in ('C2', 'appendices', 'evidence') else 'October 2026 · First draft'
+    footer = ('Local reading edition. Draft wording, evidence markers, and caveats are retained. '
+              'Subtitle and cover artwork are presentation additions.')
+    if key in ('A', 'C1'):
+        footer += ' No editorial choice has been finalized.'
+    body = f'''{nav(key)}<main id="main"><header class="article-head"><div class="eyebrow">{label}</div><h1>{html.escape(TITLES[key])}</h1><p class="subtitle">{html.escape(SUBTITLES[key])}</p><div class="byline"><div class="avatar" aria-hidden="true">Ω</div><div><div class="author-name">Omega Realm <span style="color:#888">· Engineering</span></div><div class="meta">{minutes} min read · {edition}</div></div></div><div class="toolbar">{provisional}<a href="#contents">Contents ↓</a><button type="button" data-notes aria-pressed="false">Hide author notes</button></div></header>{hero}<article class="body">{toc}{soup}</article></main><footer class="endmatter"><p>{footer}</p><div class="next-links">{''.join(f'<a href="{filename(k)}">{label} →</a>' for k,label in [('A','Read A'),('C1','Read C1'),('C2','Read C2'),('appendices','Appendices'),('evidence','Evidence rules')] if k != key)}</div></footer>'''
     out = HERE / filename(key); out.write_text(shell(TITLES[key], body, key))
     return {'key': key, 'file': out.name, 'words': words, 'minutes': minutes, 'source': source.name}
 
@@ -276,12 +283,12 @@ def convert(key):
 def index(records):
     descriptions = {'A': 'The complete argument in one sitting: our wall, the industry, the math, and the experiment.',
                     'C1': 'The industry and the arithmetic. Battlefield, Rust, and the MMO tradeoffs behind the same few caps.',
-                    'C2': 'The experiment up close. Wire format, test methodology, clean results, and the limits of the evidence.'}
+                    'C2': 'The wire format, the failed ramps, and the six-gate certification at 200 players.'}
     cards = ''
     for r in records[:3]:
         k = r['key']
         cards += f'<a class="card" href="{r["file"]}"><img src="{data_uri(ASSETS / (k + "-cover.png"))}" alt=""><div class="eyebrow">Draft {k} / {"Single article" if k == "A" else "Part " + k[-1]}</div><h2>{html.escape(TITLES[k])}</h2><p>{descriptions[k]}</p><span class="read">{r["minutes"]} min read &nbsp; ↗</span></a>'
-    body = f'''<main id="main" class="landing"><div class="eyebrow">Omega Realm / Engineering essays</div><h1>One experiment.<br>Three ways to tell it.</h1><p class="landing-intro">Read the full article, or the same story in two parts. A Medium-style reading edition with the draft text, technical figures, and blue-glow editorial artwork.</p><div class="cards">{cards}</div><div class="landing-note">A is the single article. C1 + C2 are the two-part alternative. Titles remain provisional; author notes can be hidden while reading. Conceptual cover art is AI-generated. Technical charts use the supplied draft data.<div class="next-links"><a href="omega-load-testing.appendices.html">Shared appendices →</a><a href="evidence.html">Evidence rules & draft notes →</a></div></div></main>'''
+    body = f'''<main id="main" class="landing"><div class="eyebrow">Omega Realm / Engineering essays</div><h1>One experiment.<br>Three ways to tell it.</h1><p class="landing-intro">Read the full article, or the same story in two parts. A Medium-style reading edition with the draft text, technical figures, and blue-glow editorial artwork.</p><div class="cards">{cards}</div><div class="landing-note">C1 and C2 are the two parts chosen for the author’s rewrite. C2 includes the frozen certification evidence. A is the earlier single-article draft. Author notes can be hidden while reading. Conceptual cover art is AI-generated. Technical charts use the supplied draft data.<div class="next-links"><a href="omega-load-testing.appendices.html">Shared appendices →</a><a href="evidence.html">Evidence rules & draft notes →</a></div></div></main>'''
     (HERE / 'index.html').write_text(shell('Three reading editions', body))
 
 
